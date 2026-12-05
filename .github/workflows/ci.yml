@@ -17,6 +17,15 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./... -count=1
+      # The tool listing as a client reads it (testdata/tools-list.json, held equal to the tools by
+      # TestTheCommittedListingIsTheToolsListing) through the gateway's own poisoning scan: a High
+      # finding there labels an agent's run as suspected injection and closes its writes.
+      - name: the tool listing passes tokenfuse's poisoning scan
+        run: >-
+          docker run --rm --entrypoint /usr/local/bin/tokenfuse
+          -v "$PWD/testdata/tools-list.json:/tools.json:ro"
+          ghcr.io/taipanbox/tokenfuse:v1.27.0@sha256:9ada89b47a163a5e4fc1a7534302f910abc932dd63cc4fa1499fe3f9df0057a0
+          mcp-scan /tools.json --fail-on high
       # Held-action approval is where a wrong answer is silent, so each way of breaking it is
       # planted and the test named for it must go red (scripts/mutate-held.py lists them).
       - run: python3 scripts/mutate-held.py

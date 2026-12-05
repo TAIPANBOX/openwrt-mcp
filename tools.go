@@ -479,14 +479,14 @@ var toolSpecs = []toolSpec{
 	toolOf("uci_apply",
 		"Change router configuration safely. Stages the given UCI changes, commits them, and applies "+
 			"with a rollback timer armed: if uci_confirm is not called before the timeout, the router "+
-			"automatically reverts everything. Use this rather than 'uci' via exec -- it is the only path "+
+			"automatically reverts the whole change. Use this rather than 'uci' via exec -- it is the only path "+
 			"that cannot strand you with an unreachable router.\n\n"+
 			"A change sets an option, or -- with 'type' and no 'option' -- creates a named section, so "+
 			"whole objects can be added in one rollback-armed step. To add a static DHCP lease:\n"+
 			"  {config:dhcp, section:pi, type:host}\n"+
 			"  {config:dhcp, section:pi, option:mac, value:'88:a2:9e:8a:e4:15'}\n"+
 			"  {config:dhcp, section:pi, option:ip,  value:'192.168.0.141'}\n"+
-			"Changes run in order, so the creating change must come first. Omit 'option' with "+
+			"Changes apply in order, so the creating change must come first. Omit 'option' with "+
 			"'delete' to remove a whole section.\n\n"+
 			"Policy scope is \"<config>.<section>.<option>\", or \"<config>.<section>\" for a "+
 			"section-level change; all must be covered by one policy.\n\n"+
@@ -510,9 +510,9 @@ var toolSpecs = []toolSpec{
 		"Read router configuration. Returns settings as config.section.option=value lines. "+
 			"Give a config to dump it (e.g. dhcp), add a section to narrow, or an option for a single value. "+
 			"Use this to inspect state before changing it with uci_apply -- safer than being handed an exec shell. "+
-			"Secrets are never returned: the value of a Wi-Fi key, a password, a private or preshared key, a "+
-			"RADIUS secret and the like reads '<redacted>', however the read is narrowed. That marker is not a "+
-			"value to write back; to set a secret, ask the operator for it. "+
+			"Secret fields are redacted: a Wi-Fi key, a password, a private or preshared key, a RADIUS secret "+
+			"and the like read '<redacted>', however the read is narrowed. That marker is not a value to write "+
+			"back; a secret's value comes from the operator. "+
 			"Policy scope mirrors uci_apply: '<config>', '<config>.<section>' or '<config>.<section>.<option>'. "+
 			"A section- or option-level read is covered by a '<config>.*' grant; a whole-config read needs '<config>'.",
 		scoped(uciGetScope),

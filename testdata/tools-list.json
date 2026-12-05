@@ -1,0 +1,374 @@
+{
+  "tools": [
+    {
+      "description": "For the owner's client only: approve one held change by its id and the hash of its card, with the owner's PIN and a current code. The change runs once, exactly as held; an approval never opens the unlock window. Refused on a router whose own bot is bound: the owner approves in the router's chat there.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "a current 6-digit code from the owner's authenticator",
+            "type": "string"
+          },
+          "hash": {
+            "description": "the 64-hex hash of the card that was shown to the owner",
+            "type": "string"
+          },
+          "id": {
+            "description": "the five-letter id of the held change",
+            "type": "string"
+          },
+          "pin": {
+            "description": "the owner's PIN",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "name": "action_approve"
+    },
+    {
+      "description": "For the owner's client only: the held changes of the clients it approves, each with its card and hash, and the guess throttle of those clients (failures, limit, locked_out_until, refused, persisted). Refused on a router whose own bot is bound: the owner approves in the router's chat there.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "name": "action_list"
+    },
+    {
+      "description": "For the owner's client only: reject one held change. Takes no factor. Refused on a router whose own bot is bound.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "the five-letter id the HELD answer named",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "action_reject"
+    },
+    {
+      "description": "Read how your changes that were HELD for the owner's approval stand: held, applied, failed, rejected, expired or withdrawn, with the outcome of one that ran. An applied uci_apply names its uci_confirm token: check the router, then confirm it, as after any apply. Needs no grant.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "name": "action_status"
+    },
+    {
+      "description": "Withdraw one of your changes that is still HELD, so it no longer waits for the owner. It only ever removes, so it needs no grant.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "the five-letter id the HELD answer named",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "action_withdraw"
+    },
+    {
+      "description": "Install packages from the official OpenWrt feeds (OpenWrt 25.12 and later, which use apk). Give package names only, e.g. ['tcpdump']: no version, no path, no URL and no .apk file, which are refused. Packages come only from the official feeds the firmware ships (downloads.openwrt.org), never from a custom feed, a mirror or a local file, and signatures are always checked. apk pulls in dependencies and may upgrade an installed library a new package needs, so call it with dry_run first: that shows every package that would be installed or changed and installs nothing. An official package's install scripts run as root. Policy scope is the package name, and every name must be covered by one policy.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "description": "true to see every package that would be installed or changed, dependencies included, without installing anything",
+            "type": "boolean"
+          },
+          "packages": {
+            "description": "names of packages in the official OpenWrt feeds, e.g. ['tcpdump']. 1 to 20 names. A name only: no version, no path, no URL, no .apk file.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "packages"
+        ],
+        "type": "object"
+      },
+      "name": "apk_add"
+    },
+    {
+      "description": "Run a command on the router. argv is executed directly with no shell, so pipes, redirection and globs do not work -- pass a single program and its arguments. Policy scope is argv[0], and the arguments must match an argument form the policy names for that program (a program granted with no forms runs with no arguments). Output is returned unredacted.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "argv": {
+            "description": "command and arguments, executed directly without a shell. argv[0] is the policy scope.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "timeout": {
+            "description": "seconds before the command is killed (default 30, max 300)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "argv"
+        ],
+        "type": "object"
+      },
+      "name": "exec"
+    },
+    {
+      "description": "Read the router's system log. Separate from exec so a policy can grant log access without granting a root shell.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "description": "how many recent lines to return (default 100, max 2000)",
+            "type": "integer"
+          },
+          "pattern": {
+            "description": "only return lines containing this substring",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "logread"
+    },
+    {
+      "description": "Close this client's unlock window at once. Call it when the privileged work is done, so that the gated tools ask for the second factor again. It only ever removes access, so it needs no grant.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "for the owner's client only: the client whose window to close; its held changes are rejected too. Omit to close your own window.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "mfa_lock"
+    },
+    {
+      "description": "Unlock the tools this client's policy marks as needing a second factor. Which factor is the operator's policy: a 6-digit TOTP code from their authenticator (send 'code'), their PIN (send 'pin'), or both ('pin+totp'). Send exactly what the refusal from the gated tool asked for. One unlock opens a time-boxed window rather than gating every call, so ask the operator once and work normally until it expires. Codes are single-use. Repeated wrong answers lock unlocking for a while, and each further wrong answer makes the wait longer, up to an hour: do not guess, ask the operator. A restart does not clear the wait. Does nothing unless the operator has set up a factor with 'openwrt-mcp mfa enrol' or 'openwrt-mcp pin set'.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "for the owner's client only: the client whose window to open. Omit to open your own.",
+            "type": "string"
+          },
+          "code": {
+            "description": "the current 6-digit code from the operator's authenticator app; send it when the policy asks for a code",
+            "type": "string"
+          },
+          "pin": {
+            "description": "the operator's PIN; send it when the policy asks for a PIN",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "mfa_unlock"
+    },
+    {
+      "description": "Call any ubus method on the router. This is the main tool -- netifd, wireless, dnsmasq, iwinfo, luci-rpc and the vendor's gl-* objects are all reachable through it. Policy scope is the string \"\u003cobject\u003e.\u003cmethod\u003e\", matched as a pair: a grant covers the object and the method it names, and a dot in the method is refused.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "description": "JSON arguments for the method; omit for none",
+            "type": "object"
+          },
+          "method": {
+            "description": "method to call on that object, e.g. 'status'",
+            "type": "string"
+          },
+          "object": {
+            "description": "ubus object name, e.g. 'network.interface.lan' or 'iwinfo'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "method"
+        ],
+        "type": "object"
+      },
+      "name": "ubus_call"
+    },
+    {
+      "description": "List ubus objects and their methods with argument signatures. This is the discovery tool: call it first to learn what this router can actually do, rather than assuming a fixed catalogue. Always permitted (introspection only, returns no configuration data).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "filter": {
+            "description": "optional ubus object path prefix, e.g. 'network' or 'gl-clients'. Omit to list every object on the bus.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ubus_list"
+    },
+    {
+      "description": "Change router configuration safely. Stages the given UCI changes, commits them, and applies with a rollback timer armed: if uci_confirm is not called before the timeout, the router automatically reverts the whole change. Use this rather than 'uci' via exec -- it is the only path that cannot strand you with an unreachable router.\n\nA change sets an option, or -- with 'type' and no 'option' -- creates a named section, so whole objects can be added in one rollback-armed step. To add a static DHCP lease:\n  {config:dhcp, section:pi, type:host}\n  {config:dhcp, section:pi, option:mac, value:'88:a2:9e:8a:e4:15'}\n  {config:dhcp, section:pi, option:ip,  value:'192.168.0.141'}\nChanges apply in order, so the creating change must come first. Omit 'option' with 'delete' to remove a whole section.\n\nPolicy scope is \"\u003cconfig\u003e.\u003csection\u003e.\u003coption\u003e\", or \"\u003cconfig\u003e.\u003csection\u003e\" for a section-level change; all must be covered by one policy.\n\nA change that opens the router to the internet, weakens the firewall, changes VPN routing, DNS or the time servers, or opens a Wi-Fi without a password into a trusted network may answer HELD \u003cid\u003e: it then waits for the owner's approval and nothing was applied. Do not retry it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "description": "the set of UCI options to change, applied together",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "config": {
+                  "description": "UCI config name, e.g. 'network'",
+                  "type": "string"
+                },
+                "delete": {
+                  "description": "delete the option, or the whole section when option is omitted",
+                  "type": "boolean"
+                },
+                "option": {
+                  "description": "option name, e.g. 'ipaddr'. Omit when creating or deleting a whole section.",
+                  "type": "string"
+                },
+                "section": {
+                  "description": "section name, e.g. 'lan', 'raspberrypi' or '@wifi-iface[0]'",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "section type, e.g. 'host' or 'rule'. Set this (with no option) to CREATE the named section; put it before the changes that fill it in.",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "new value; ignored when delete is true",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "config",
+                "section"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "timeout": {
+            "description": "seconds before automatic rollback if uci_confirm is not called (default 90, max 600)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "type": "object"
+      },
+      "name": "uci_apply"
+    },
+    {
+      "description": "Confirm a pending uci_apply and cancel its rollback timer. Call this only after verifying the router is still reachable and behaving. Doing nothing is the safe default: the change reverts.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "description": "the confirm_token returned by uci_apply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "name": "uci_confirm"
+    },
+    {
+      "description": "Read router configuration. Returns settings as config.section.option=value lines. Give a config to dump it (e.g. dhcp), add a section to narrow, or an option for a single value. Use this to inspect state before changing it with uci_apply -- safer than being handed an exec shell. Secret fields are redacted: a Wi-Fi key, a password, a private or preshared key, a RADIUS secret and the like read '\u003credacted\u003e', however the read is narrowed. That marker is not a value to write back; a secret's value comes from the operator. Policy scope mirrors uci_apply: '\u003cconfig\u003e', '\u003cconfig\u003e.\u003csection\u003e' or '\u003cconfig\u003e.\u003csection\u003e.\u003coption\u003e'. A section- or option-level read is covered by a '\u003cconfig\u003e.*' grant; a whole-config read needs '\u003cconfig\u003e'.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "description": "UCI config to read, e.g. 'dhcp' or 'network'",
+            "type": "string"
+          },
+          "option": {
+            "description": "option to read a single value. Omit to read the whole section.",
+            "type": "string"
+          },
+          "section": {
+            "description": "section to narrow to, e.g. 'lan' or '@wifi-iface[0]'. Omit to read the whole config.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "type": "object"
+      },
+      "name": "uci_get"
+    },
+    {
+      "description": "Issue a new WireGuard client for the router's VPN server: generates a keypair, allocates a free tunnel address, saves a peer the vendor UI still lists, and adds it to the running interface without restarting it, so existing sessions are not dropped. Returns the client config together with a QR code to scan straight into the WireGuard app.\n\nNever reuse one client config on two devices -- WireGuard pins a key to one endpoint, so the two will fight and both connections will flap. Issue one client per device.\n\nThis returns a NEW PRIVATE KEY in its output. Treat it as a credential: show it to the operator, do not write it to a file or paste it anywhere it will persist. Policy scope is \"wireguard_server.\u003cserver section\u003e\"; gating this behind mfa_tools is sensible.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_ips": {
+            "description": "routes sent down the tunnel; defaults to 0.0.0.0/0 (full tunnel)",
+            "type": "string"
+          },
+          "dns": {
+            "description": "DNS server for the client; defaults to the server's own tunnel address",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "host:port clients dial; defaults to the router's dynamic-DNS name, else its WAN address",
+            "type": "string"
+          },
+          "mtu": {
+            "description": "client MTU; defaults to 1420",
+            "type": "integer"
+          },
+          "name": {
+            "description": "label for the new client, e.g. 'laptop' or 'work-phone'",
+            "type": "string"
+          },
+          "persistent_keepalive": {
+            "description": "seconds; defaults to 25, which keeps NAT bindings alive",
+            "type": "integer"
+          },
+          "server": {
+            "description": "server section name; defaults to the only one if there is exactly one",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "wg_new_client"
+    }
+  ]
+}
