@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.5.0-taipanbox.12 (binary version 0.5.0.12)
+
+- The tool listing passes a tokenfuse gateway's poisoning scan with no High finding. The `uci_get`
+  description named secrets beside "never", and the `uci_apply` one named `uci_confirm` beside "run"
+  and "everything"; tokenfuse read both as instructions aimed at the model and labelled an agent's
+  whole run as suspected injection, which closed its writes. Both now say what the tool returns or
+  does, with the same meaning: secret fields still read `<redacted>`.
+- `testdata/tools-list.json` is the listing as a client receives it, held equal to the tools by a test;
+  CI runs `tokenfuse mcp-scan` (v1.27.0, pinned by digest) on it, and Go tests hold the scan's rules
+  over every description and parameter description (`features/tool-listing-reads-clean.feature`).
+- Built with Go 1.27.4 (GO-2026-6859).
+
 ## v0.5.0-taipanbox.11 (binary version 0.5.0.11)
 
 - The router's own bot takes the factor as the owner types it: the PIN and the code in one message
