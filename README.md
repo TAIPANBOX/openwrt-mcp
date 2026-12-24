@@ -244,17 +244,18 @@ by itself after 30 s and, after a reboot, as the daemon started. Every run, with
 
 ## The OpenWrt family
 
-Packages that run on the OpenWrt router itself, each from a signed apk feed for OpenWrt 25.12:
+Packages that run on the OpenWrt router itself. Each works alone.
 
 - [hermes-openwrt](https://github.com/TAIPANBOX/hermes-openwrt): Hermes Agent as a native OpenWrt
-  service (apk, procd, UCI, no Docker), with a LuCI page and Telegram. It reads and changes the
-  router through this daemon, and its feed is where `openwrt-mcp` is published.
-- [openwrt-llm-gateway](https://github.com/TAIPANBOX/openwrt-llm-gateway): the house's model
-  servers behind one name on the router, with a key per device.
+  service, no Docker, with a LuCI page and Telegram.
+- [openwrt-mcp](https://github.com/TAIPANBOX/openwrt-mcp): an MCP server on the router: sixteen
+  tools under standing policies, and config changes that roll back unless confirmed.
+- [openwrt-llm-gateway](https://github.com/TAIPANBOX/openwrt-llm-gateway): the house's model servers
+  behind one name on the router, with a key per device.
 - [rollcall](https://github.com/TAIPANBOX/rollcall): the routers of one site watch each other and
-  report incidents through whichever of them is still online.
-- openwrt-mcp, this repository: the router's own MCP server, with standing policies, the owner's
-  unlock and held changes.
+  report an outage through whichever of them is still online.
+- [netryx](https://github.com/TAIPANBOX/netryx): a home network console: which device went where,
+  and rules, time limits and quarantine for it.
 
 ## More
 
@@ -265,6 +266,7 @@ Packages that run on the OpenWrt router itself, each from a signed apk feed for 
 | [docs/privilege-split.md](docs/privilege-split.md) | the two processes, the protocol between them, what each holds and what the split does not hold |
 | [docs/install.md](docs/install.md) | SSH keys, building it, the tunnel under systemd, GL.iNet firmware and its status page |
 | [docs/measured.md](docs/measured.md) | every run, with its date, router and figures |
+| [SECURITY.md](SECURITY.md) | reporting a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | every release of the fork and of upstream |
 | [CLAUDE.md](CLAUDE.md) · [features/](features) | the security invariants, their tests and gates, the scenarios |
 
