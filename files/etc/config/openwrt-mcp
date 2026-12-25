@@ -15,11 +15,11 @@ config server
 # can discover what the router offers before asking for anything.
 #
 # Grant with, for example:
-#   openwrt-mcp allow claude-code ubus_call,logread 'network.* iwinfo.* gl-*' 30d
+#   openwrt-mcp allow claude-code ubus_read,logread '*' 30d
 #
 # config policy
 #	option client       'claude-code'
-#	list   tools        'ubus_call'
+#	list   tools        'ubus_read'
 #	list   tools        'logread'
 #	list   scopes       'network.*'
 #	list   scopes       'iwinfo.*'

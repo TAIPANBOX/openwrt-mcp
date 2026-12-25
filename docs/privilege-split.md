@@ -127,6 +127,7 @@ Then:
 |---|---|
 | `ubus_list` | nothing more: introspection, no configuration data |
 | `ubus_call` | a policy grants the object and method pair; for a client with an approval section, what only a person may do is refused and a high-impact call is held; the second factor where the policy asks for it |
+| `ubus_read` | the object and method are on the list built into the program and every argument is one the method takes; a policy grants the pair; the second factor where the policy asks for it |
 | `uci_apply` | a policy grants every key; the human-only configs; the state the batch would leave, classified, so a high-impact change is held; the second factor; no change that makes the router run code; no other apply pending; no one else's uncommitted edits |
 | `uci_confirm` | a policy grants it, and the second factor, unless the pending apply is one the owner approved for this client, which the helper knows from its own record |
 | `uci_get` | a policy grants the read; every secret value is redacted |

@@ -37,7 +37,7 @@ binding the chat tells the router, so the agent restarts with no page open. Ever
 
 - **Reads the router for an agent.** `ubus list -v` already describes every object, method and
   argument on the router, so the agent finds what this router can do (the vendor's own `gl-*`
-  objects included) through sixteen generic tools instead of a catalogue that goes stale with each
+  objects included) through seventeen generic tools instead of a catalogue that goes stale with each
   firmware.
 - **Changes it with an undo.** Every `uci_apply` arms a rollback timer: a change nobody confirms
   puts itself back, across a restart and a reboot too.
@@ -181,14 +181,15 @@ checks and runs every tool, and does not listen on the network
 
 **A new router, read only.** Ask in plain language and let the agent find the objects:
 *"What's on the 6 GHz radio right now, and how much airtime is each client using?"* The agent calls
-`ubus_list` to see what is there (`iwinfo`, `network.wireless`, `luci-rpc`, `gl-clients`), then
-`ubus_call` to read them. A read-only grant covers it and cannot change anything:
+`ubus_list` to see what is there, then `ubus_read` for the state: interfaces, radios and their clients,
+leases, services, uptime. `ubus_read` cannot change anything, whatever its grant says:
 
 ```sh
-openwrt-mcp allow claude-code ubus_call,logread 'network.* network.*.* iwinfo.* luci-rpc.* gl-*.*' 30d
+openwrt-mcp allow claude-code ubus_read,logread '*' 30d
 ```
 
-A `ubus_call` scope is an object and method pair: `network.*` names the object `network` only, and
+What is not on [its list](docs/tools.md#ubus_read-looks-and-changes-nothing), such as the vendor's `gl-*` objects, is read with
+`ubus_call`, whose grant decides what it can change. A `ubus_call` scope is an object and method pair: `network.*` names the object `network` only, and
 `gl-*.*` names the `gl-*` objects ([tools.md](docs/tools.md#ubus_call-grants-are-object-and-method-pairs)).
 
 **"The Wi-Fi keeps dropping out."** Association lists, scan data, DHCP lease churn and the system
@@ -248,7 +249,7 @@ Packages that run on the OpenWrt router itself. Each works alone.
 
 - [hermes-openwrt](https://github.com/TAIPANBOX/hermes-openwrt): Hermes Agent as a native OpenWrt
   service, no Docker, with a LuCI page and Telegram.
-- [openwrt-mcp](https://github.com/TAIPANBOX/openwrt-mcp): an MCP server on the router: sixteen
+- [openwrt-mcp](https://github.com/TAIPANBOX/openwrt-mcp): an MCP server on the router: seventeen
   tools under standing policies, and config changes that roll back unless confirmed.
 - [openwrt-llm-gateway](https://github.com/TAIPANBOX/openwrt-llm-gateway): the house's model servers
   behind one name on the router, with a key per device.
@@ -261,7 +262,7 @@ Packages that run on the OpenWrt router itself. Each works alone.
 
 | | |
 |---|---|
-| [docs/tools.md](docs/tools.md) | all sixteen tools, their scopes and rules, `uci_apply`'s rollback and its refusal to run code |
+| [docs/tools.md](docs/tools.md) | all seventeen tools, their scopes and rules, `uci_apply`'s rollback and its refusal to run code |
 | [docs/security.md](docs/security.md) | the model, the second factor, held changes, secret redaction, the edges |
 | [docs/privilege-split.md](docs/privilege-split.md) | the two processes, the protocol between them, what each holds and what the split does not hold |
 | [docs/install.md](docs/install.md) | SSH keys, building it, the tunnel under systemd, GL.iNet firmware and its status page |
