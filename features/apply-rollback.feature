@@ -21,7 +21,7 @@ Feature: a change nobody vouched for is undone, whatever goes wrong
     When the record of the apply cannot be written
     Then the agent is told nothing was applied, and nothing was committed
 
-  # bound to: TestASecondApplyIsRefusedWhileOneIsStaging, TestAnApprovalDuringAnApplyIsRefusedAndKeepsTheRecord
+  # bound to: TestASecondApplyIsRefusedWhileOneIsStaging, TestAnApprovalDuringAnApplyIsRefusedAndKeepsTheRecord, TestAnApplyDuringAnApprovedApplyIsRefused
   Scenario: two applies at once
     When a second apply or the owner's approval arrives while one is being staged
     Then it is refused at once, stages nothing and spends no code
@@ -36,7 +36,7 @@ Feature: a change nobody vouched for is undone, whatever goes wrong
     When the restore fails
     Then the record stays, no other apply goes in, it cannot be confirmed, and it is tried again, after a restart too
 
-  # bound to: TestAConfirmThatCannotBeRecordedStaysArmed
+  # bound to: TestAConfirmThatCannotBeRecordedStaysArmed, TestATimerThatFiresWhileAConfirmationIsRecordedUndoesNothing, TestAChangeBeingRolledBackCannotBeConfirmed
   Scenario: a confirmation that cannot be recorded
     Then it is refused and the rollback stays armed
 
@@ -62,3 +62,48 @@ Feature: a change nobody vouched for is undone, whatever goes wrong
     Given bot_api and bot_api_ca in the router's config
     Then the listener dials that address, and the certificate is checked against that CA and name only
     And anything but plain https, or a CA file with no certificate, stops the config, and no client sets either option
+
+  # bound to: TestAChangeMadeAfterTheApplyIsNotOverwritten, TestOnlyTheFileSomebodyElseChangedIsLeft, TestAnInterruptedApplyIsRestoredOnceWhateverItHolds
+  Scenario: a change made after the apply
+    Given an applied change nobody confirmed
+    When a config was changed by somebody else after the apply
+    Then the restore leaves it, restores the others, stops and says which were not restored
+
+  # bound to: TestASavedCopyThatDoesNotReadIsGivenUp, TestASavedCopyThatIsGoneStillDropsWhatWasStaged
+  Scenario: a saved copy that does not read, or is gone
+    Given a pending change whose saved copy cannot be used
+    When the rollback runs
+    Then it is given up after a few tries, and a refused apply says the way out
+
+  # bound to: TestAPendingChangeIsRolledBackThoughTheConfigDoesNotLoad, TestWhatRecoveryDidGoesToTheConfiguredAuditLog
+  Scenario: the daemon's own config does not load
+    Given a pending change
+    When the daemon starts
+    Then the change is rolled back whether or not the config loads, and audited
+
+  # bound to: TestARestoreKeepsASymlinkedConfig, TestARestoreThatFailsLeavesTheFileWholeAndItsMode, TestARestoredFileAndItsDirectoryAreSynced
+  Scenario: a config is replaced whole
+    Given a pending change
+    When the restore writes a config, or fails half way
+    Then the file is the old one or the new one, synced, with its mode, and a link stays a link
+
+  # bound to: TestTheReloadRunsThoughTheRevertFails, TestAReloadThatFailsAfterTheCommitIsSaid, TestACommandIsNotHeldByAChildItLeavesBehind
+  Scenario: a command that fails or hangs
+    Given a router where a command of the apply or the restore fails
+    Then the router is still reloaded, a failed reload is said, and no call is held by a child left behind
+
+  # bound to: TestTheCopyStaysWhileTheRecordNamesIt, TestARevertThatFailsAfterAFailedStagingIsRolledBack, TestTheWholeRecordsBesideABrokenOneStayOnTheFlash, TestCopiesNoRecordNamesAreRemovedAtStart
+  Scenario: nothing that is still needed is removed
+    Given records and saved copies on the flash
+    Then a record and its copy stay while anything is left to undo, and copies nothing names go
+
+  # bound to: TestStatusShowsTheRollbackAndTheBotAPI
+  Scenario: the state is shown outside the chat
+    Given a record and a Bot API of the operator's own
+    When the operator runs openwrt-mcp status
+    Then it shows the record and where the bot sends, without the token
+
+  # bound to: TestUCIApplyNeverRemovesTheBotAPI, TestTheBotFollowsNoRedirect
+  Scenario: nothing moves the owner's approvals elsewhere
+    Given a client allowed to change openwrt-mcp's own config
+    Then no uci_apply removes the options or their section, and the bot follows no redirect

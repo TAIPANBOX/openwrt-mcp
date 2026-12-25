@@ -13,6 +13,8 @@ PASS. A mutant whose text is no longer in its file is a failure, not a skip.
 
     ./scripts/mutate-ownbot.py            every mutant
     ./scripts/mutate-ownbot.py 3 7        just those, by number
+    ./scripts/mutate-ownbot.py --part 1/2 one of two equal parts, which CI runs side by side
+    --list                                print the numbers that would run, and run nothing
 """
 import os
 import re
@@ -187,7 +189,23 @@ def copy_repo():
 
 
 def main(argv):
+    listing = "--list" in argv
+    argv = [a for a in argv if a != "--list"]
+    part = None
+    if "--part" in argv:
+        at = argv.index("--part")
+        part = tuple(int(x) for x in argv[at + 1].split("/"))
+        del argv[at:at + 2]
     picked = [int(a) for a in argv] if argv else list(range(1, len(MUTANTS) + 1))
+    if part:
+        i, n = part
+        if not 1 <= i <= n:
+            print(f"FAIL: no such part: {i}/{n}")
+            return 1
+        picked = [m for m in picked if (m - 1) % n == i - 1]
+    if listing:
+        print("\n".join(str(m) for m in picked))
+        return 0
     if not MUTANTS:
         print("FAIL: no mutants: measured nothing")
         return 1

@@ -308,6 +308,34 @@ func parseUCISectionTypes(config, out string) map[string][]string {
 	return types
 }
 
+// refuseBotAPIChange refuses a change of openwrt-mcp's own config that would set, remove or orphan
+// where the router's bot sends the owner's approvals.
+func refuseBotAPIChange(ctx context.Context, c UCIChange) error {
+	refused := func(why string) error {
+		return &refusedError{fmt.Sprintf("refused: %s %s where the router's bot sends the owner's approvals, "+
+			"and openwrt-mcp never changes that; nothing was applied, the operator does it by hand", uciKey(c), why)}
+	}
+	if c.Option == "bot_api" || c.Option == "bot_api_ca" {
+		return refused("says")
+	}
+	// A whole section: removed, or given a type.
+	if c.Option != "" || (!c.Delete && c.Type == "") || c.Type == "server" {
+		return nil
+	}
+	types := []string{selectorType(c.Section)}
+	if types[0] == "" {
+		out, err := run(ctx, defaultCmdTimeout, "uci", "-X", "show", c.Config)
+		if err != nil {
+			return refused("may hold")
+		}
+		types = parseUCISectionTypes(c.Config, out)[c.Section]
+	}
+	if contains(types, "server") {
+		return refused("holds")
+	}
+	return nil
+}
+
 // refusedError is a refusal by rule, as opposed to a failure: the tool wrapper audits it as
 // DENIED.
 type refusedError struct{ msg string }
@@ -327,6 +355,13 @@ func refuseCodeExec(ctx context.Context, changes []UCIChange) error {
 	shown := map[string]map[string][]string{}
 	var lines []string
 	for _, c := range changes {
+		// Where the bot's traffic goes, and with it the owner's card, PIN and code, is set by hand:
+		// neither option, nor the section that holds them, is set, removed or retyped here.
+		if c.Config == "openwrt-mcp" {
+			if err := refuseBotAPIChange(ctx, c); err != nil {
+				return err
+			}
+		}
 		var types []string
 		if _, whole := uciExecConfigs[c.Config]; !whole && c.Type == "" && c.Option != "" &&
 			selectorType(c.Section) == "" {
@@ -342,12 +377,6 @@ func refuseCodeExec(ctx context.Context, changes []UCIChange) error {
 				shown[c.Config] = st
 			}
 			types = st[c.Section]
-		}
-		// Where the bot's traffic goes, and with it the owner's card, PIN and code, is set by hand.
-		if c.Config == "openwrt-mcp" && !c.Delete && (c.Option == "bot_api" || c.Option == "bot_api_ca") {
-			return &refusedError{fmt.Sprintf("refused: %s says where the router's bot sends the owner's "+
-				"approvals, and openwrt-mcp never sets that; nothing was applied, the operator sets it by hand",
-				uciKey(c))}
 		}
 		if why := execRefusal(c, types); why != "" {
 			lines = append(lines, fmt.Sprintf("refused: %s makes the router run code as root; "+

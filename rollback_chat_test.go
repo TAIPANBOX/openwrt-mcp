@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -29,8 +28,8 @@ func TestTheChatSaysAnApprovedApplyIsOnATimer(t *testing.T) {
 		deadline = p.Deadline
 	}
 	r.s.mu.Unlock()
-	want := deadline.UTC().Format("15:04:05") + " UTC"
-	if !strings.Contains(got, "rollback timer") || !strings.Contains(got, want) {
+	want := deadline.UTC().Format("2006-01-02 15:04:05") + " UTC"
+	if !strings.Contains(got, "rollback timer") || !strings.Contains(got, "in 5 min") || !strings.Contains(got, want) {
 		t.Errorf("the answer does not say the timer and its end %s: %q", want, got)
 	}
 	waitFor(t, "the card to say the timer", 10*time.Second, func() bool {
@@ -186,6 +185,10 @@ func TestABadBotAPIStopsTheConfig(t *testing.T) {
 	good := writeCAFile(t, newTestCA(t, "x"))
 	bad := filepath.Join(dir, "bad.pem")
 	os.WriteFile(bad, []byte("not a certificate"), 0o600)
+	loose := writeCAFile(t, newTestCA(t, "y"))
+	if err := os.Chmod(loose, 0o620); err != nil {
+		t.Fatal(err)
+	}
 	load := func(lines string) error {
 		p := filepath.Join(dir, "config")
 		os.WriteFile(p, []byte("config server\n"+lines), 0o600)
@@ -200,21 +203,21 @@ func TestABadBotAPIStopsTheConfig(t *testing.T) {
 		}
 	}
 	for name, lines := range map[string]string{
-		"missing CA file":    "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca '" + dir + "/nope.pem'\n",
-		"CA with no cert":    "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca '" + bad + "'\n",
-		"CA with no bot_api": "\toption bot_api_ca '" + good + "'\n",
-		"relative CA path":   "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca 'ca.pem'\n",
+		"missing CA file":     "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca '" + dir + "/nope.pem'\n",
+		"CA with no cert":     "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca '" + bad + "'\n",
+		"CA with no bot_api":  "\toption bot_api_ca '" + good + "'\n",
+		"CA others can write": "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca '" + loose + "'\n",
+		"relative CA path":    "\toption bot_api 'https://relay.lab'\n\toption bot_api_ca 'ca.pem'\n",
 	} {
 		if err := load(lines); err == nil || !strings.Contains(err.Error(), "bot_api") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, v := range []string{"https://relay.lab", "https://relay.lab:8793/", "https://10.40.90.1:8793", "https://[fd00::1]:8793"} {
+	for _, v := range []string{"https://relay.lab", "https://relay.lab:8793/", "https://192.0.2.1:8793", "https://[fd00::1]:8793"} {
 		if err := load("\toption bot_api '" + v + "'\n\toption bot_api_ca '" + good + "'\n"); err != nil {
 			t.Errorf("bot_api %q: %v", v, err)
 		}
 	}
-	_ = x509.NewCertPool
 }
 
 // No client points the bot's traffic, and with it the owner's PIN and code, elsewhere.

@@ -768,12 +768,11 @@ func (s *Server) approveHeld(ctx context.Context, by approverRef, id, hash strin
 		}
 		defer s.applyMu.Unlock()
 	}
-	s.mu.RLock()
-	busy := len(s.pending) > 0
-	s.mu.RUnlock()
+	blocked := s.blocked()
+	busy := blocked != nil
 	if busy {
 		return back(&refusedError{"refused: another change waits for confirmation; once it is confirmed or rolled " +
-			"back, approve " + h.ID + " again"})
+			"back, approve " + h.ID + " again (" + blocked.Error() + ")"})
 	}
 	if h.Tool == "uci_apply" {
 		if out, err := run(ctx, defaultCmdTimeout, "uci", "changes"); err == nil && strings.TrimSpace(out) != "" {

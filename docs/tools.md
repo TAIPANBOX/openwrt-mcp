@@ -145,15 +145,36 @@ uci_apply {"changes": [
   `/etc/openwrt-mcp/rollback` (directory 0700, file 0600), on flash, so it survives a reboot.
 - If the daemon restarts or the router reboots inside the window, the change is rolled back as the
   daemon starts, because nobody ever vouched for it.
-- The record of the apply (state `intent`, the snapshot, the configs, the deadline) is on the flash
-  before the first `uci commit`, and becomes `armed` once the change is reloaded. A cut at any point is
-  rolled back at the next start, with whatever was staged dropped. If the record cannot be written, for
+- The record of the apply (state `intent`, the snapshot, the configs and their hashes, the deadline)
+  is on the flash before the first `uci commit`, and becomes `armed`, with the hashes of what the
+  change left, once it is reloaded. A cut at any point is rolled back at the next start, before the
+  daemon even reads its config, with whatever was staged dropped. If the record cannot be written, for
   instance on a full disk, nothing is applied.
+- A restore puts a config back only while the file still holds what the apply left, or what the saved
+  copy holds. **A file somebody changed since is left as it is**: the others are restored, the retries
+  stop, the next apply is not held, the saved copy is kept as `rollback/kept-*`, and the audit log, the
+  owner's chat and `openwrt-mcp status` name the files that were not restored. A change cut before its
+  hashes were recorded is restored once whatever the files hold; a record 0.5.0 wrote, always.
+- A config is replaced whole, by a rename, with its mode and owner; a symlinked config stays a link.
 - A rollback that fails keeps the record and is tried again, with a growing pause, across restarts; no
   other apply goes in meanwhile, the failed apply can no longer be confirmed, and the owner's chat is
-  told. A snapshot that is gone cannot be restored, so that record is dropped and said.
+  told. Each try applies the same rule, so an edit by hand survives it. A snapshot that is gone cannot
+  be restored, so that record is dropped and said.
+- **A saved copy that does not read** is tried five times and then given up: the state is `failed` and
+  every apply is refused until a person clears it. Put the configs right by hand (the copy is kept as
+  `rollback/kept-*`), then stop the daemon, remove the record and start it again:
+
+  ```
+  /etc/init.d/openwrt-mcp stop
+  rm /etc/openwrt-mcp/pending.json
+  /etc/init.d/openwrt-mcp start
+  ```
+
+  The same stops the retries of any other rollback.
+- `openwrt-mcp status` shows what the record holds. Saved copies no record names are removed at start.
 - The owner's chat on the router's own bot is told of every rollback, and the card of an approved
-  `uci_apply` says when it is undone unless confirmed.
+  `uci_apply` says when it is undone unless confirmed. How a rollback that was given up ended is said
+  again after a restart until the chat has it.
 - One apply runs at a time: a second `uci_apply` is refused while one is being applied or waits for
   confirmation.
 - `uci_apply` refuses to start on top of somebody else's uncommitted edits, since committing them

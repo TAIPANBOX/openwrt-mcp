@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -36,7 +34,7 @@ type Server struct {
 	recordMu sync.Mutex
 	// noticeMu guards notices: what the router's bot has still to tell the owner (ownbot.go).
 	noticeMu sync.Mutex
-	notices  []string
+	notices  []ownerNotice
 	held     *heldStore // changes waiting for the owner's approval (approval.go)
 	// bot is the router's own bot (ownbot.go), once the helper started it; nil in a Server that is not
 	// the daemon's helper.
@@ -73,10 +71,22 @@ func (s *Server) cfg() *Config {
 }
 
 func NewServer(configPath, statePath string) (*Server, error) {
+	s := &Server{
+		configPath: configPath,
+		statePath:  statePath,
+		audit:      NewAuditor("", defaultAuditMaxMB), // holds its lines until the config names the log
+		pending:    map[string]*pendingApply{},
+		held:       newHeldStore(),
+	}
+	// First, and on nothing but the state directory: a change nobody confirmed may be what keeps the
+	// config, the token store or anything below from loading.
+	s.recoverPending()
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
+		s.audit.configure(path.Join(statePath, "audit.jsonl"), defaultAuditMaxMB)
 		return nil, err
 	}
+	s.audit.configure(cfg.AuditPath, cfg.AuditMaxMB)
 	mfa, err := LoadMFA(path.Join(statePath, "mfa"))
 	if err != nil {
 		return nil, err
@@ -85,18 +95,8 @@ func NewServer(configPath, statePath string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{
-		configPath: configPath,
-		statePath:  statePath,
-		mfa:        mfa,
-		config:     cfg,
-		tokens:     tokens,
-		audit:      NewAuditor(cfg.AuditPath, cfg.AuditMaxMB),
-		pending:    map[string]*pendingApply{},
-		held:       newHeldStore(),
-	}
-	s.audit.mono = mfa.mono // a delay's end is read on the clock it was set on
-	s.recoverPending()
+	s.mfa, s.config, s.tokens = mfa, cfg, tokens
+	s.audit.setClock(mfa.mono) // a delay's end is read on the clock it was set on
 	return s, nil
 }
 
@@ -182,34 +182,6 @@ func (s *Server) health() (bool, error) { return s.mfa.ThrottlePersisted(), nil 
 // the apply/rollback machinery at a scratch directory.
 var uciConfigDir = "/etc/config"
 
-// The states of the record of a pending apply, as pending.json holds them. A record 0.5.0 wrote has
-// none. Every record found at start is rolled back, whichever it says.
-const (
-	// stateIntent is written before the first uci commit: the router may hold all of the change, some
-	// of it or none.
-	stateIntent = "intent"
-	// stateArmed is written once the change is committed and reloaded and the timer runs.
-	stateArmed = "armed"
-)
-
-type pendingApply struct {
-	Token    string    `json:"token"`
-	State    string    `json:"state,omitempty"`
-	Snapshot string    `json:"snapshot"`
-	Deadline time.Time `json:"deadline"`
-	Configs  []string  `json:"configs"`
-	// ApprovedFor is the client whose held change this apply is, once the owner approved it. That
-	// client confirms it without an unlock: the approval was the owner's consent to this change.
-	ApprovedFor string `json:"approved_for,omitempty"`
-
-	// What follows lives in memory only, under s.mu.
-	timer     *time.Timer
-	closing   bool // confirmed or restored: left out of the next write of the record
-	restoring bool // a restore is running now
-	reverting bool // a rollback has begun, so it can no longer be confirmed
-	failures  int  // restores that failed
-}
-
 // approvedApply reports whether token is a pending apply the owner approved for client.
 func (s *Server) approvedApply(token, client string) bool {
 	s.mu.RLock()
@@ -239,7 +211,7 @@ func (s *Server) newSnapshotPath(token string) (string, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return "", err
 	}
-	return path.Join(dir, "openwrt-mcp-rollback-"+token+".tar.gz"), nil
+	return path.Join(dir, snapshotPrefix+token+".tar.gz"), nil
 }
 
 // A change is one of four things, decided by which fields are set:
@@ -356,11 +328,8 @@ func (s *Server) applyUCILocked(ctx context.Context, in uciApplyIn, approvedFor 
 	}
 	timeout := clampSec(in.Timeout, 90, 600)
 
-	s.mu.RLock()
-	busy := len(s.pending) > 0
-	s.mu.RUnlock()
-	if busy {
-		return fail("", fmt.Errorf("an apply is already pending confirmation; call uci_confirm or wait for it to roll back"))
+	if err := s.blocked(); err != nil {
+		return fail("", err)
 	}
 
 	// Refuse to start on top of somebody else's uncommitted edits -- committing those
@@ -406,13 +375,13 @@ func (s *Server) applyUCILocked(ctx context.Context, in uciApplyIn, approvedFor 
 	}
 
 	token := randToken()
-	snapshot, err := s.takeSnapshot(ctx, token, names)
+	snapshot, before, err := s.takeSnapshot(token, names)
 	if err != nil {
 		return fail("", fmt.Errorf("snapshot failed, so nothing was applied: %w", err))
 	}
 
 	p := &pendingApply{Token: token, State: stateIntent, Snapshot: snapshot,
-		Deadline: time.Now().Add(timeout), Configs: names, ApprovedFor: approvedFor}
+		Deadline: time.Now().Add(timeout), Configs: names, ApprovedFor: approvedFor, Before: before}
 	s.mu.Lock()
 	s.pending[token] = p
 	s.mu.Unlock()
@@ -440,10 +409,17 @@ func (s *Server) applyUCILocked(ctx context.Context, in uciApplyIn, approvedFor 
 			return fail("", fmt.Errorf("commit %s failed: %w\n%s", c, err, out))
 		}
 	}
-	reloadOut, _ := run(ctx, defaultCmdTimeout, "ubus", "call", "uci", "reload_config", "{}")
+	reloadOut, reloadErr := run(ctx, defaultCmdTimeout, "ubus", "call", "uci", "reload_config", "{}")
+	warn := ""
+	if reloadErr != nil {
+		warn = fmt.Sprintf("WARNING: the reload failed (%v): the change is committed and may not be in effect. "+
+			"Do not confirm before you have checked.\n", reloadErr)
+	}
+	// What the change left, so that a rollback can tell it from a later edit of somebody else.
+	after := hashConfigs(names)
 
 	s.mu.Lock()
-	p.State, p.Deadline = stateArmed, time.Now().Add(timeout)
+	p.State, p.Deadline, p.After = stateArmed, time.Now().Add(timeout), after
 	p.timer = time.AfterFunc(timeout, func() { s.rollback(token, "timeout") })
 	deadline := p.Deadline
 	s.mu.Unlock()
@@ -456,81 +432,10 @@ func (s *Server) applyUCILocked(ctx context.Context, in uciApplyIn, approvedFor 
 		"Applied %d change(s) to %s and reloaded.\n\n"+
 			"ROLLBACK ARMED: this reverts automatically at %s (in %s) unless you call\n"+
 			"  uci_confirm {\"token\": \"%s\"}\n\n"+
-			"Verify the router is still reachable and behaving BEFORE confirming.\n%s",
+			"Verify the router is still reachable and behaving BEFORE confirming.\n%s%s",
 		len(in.Changes), strings.Join(names, ", "),
-		deadline.Format(time.RFC3339), timeout, token, reloadOut,
+		deadline.Format(time.RFC3339), timeout, token, warn, reloadOut,
 	), fmt.Sprintf("applied %d change(s), rollback armed %s", len(in.Changes), timeout), deadline, nil
-}
-
-// takeSnapshot archives the configs an apply touches, and syncs the archive and its directory: the
-// record that names it is worth nothing without it.
-func (s *Server) takeSnapshot(ctx context.Context, token string, names []string) (string, error) {
-	snapshot, err := s.newSnapshotPath(token)
-	if err != nil {
-		return "", err
-	}
-	err = func() error {
-		if out, err := run(ctx, defaultCmdTimeout,
-			append([]string{"tar", "-czf", snapshot, "-C", uciConfigDir}, names...)...); err != nil {
-			return fmt.Errorf("%w\n%s", err, out)
-		}
-		if err := os.Chmod(snapshot, 0o600); err != nil {
-			return err
-		}
-		if err := syncPath(snapshot); err != nil {
-			return err
-		}
-		return syncPath(path.Dir(snapshot))
-	}()
-	if err != nil {
-		_ = os.Remove(snapshot)
-		return "", err
-	}
-	return snapshot, nil
-}
-
-// syncPath flushes a file, or a directory's entries, to the flash.
-func syncPath(name string) error {
-	f, err := os.Open(name)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return syncFile(f)
-}
-
-// abandonStaged undoes a batch that failed while it was staged: every config it staged into, and
-// nothing else. Nothing was committed. One that cannot be reverted is left to the rollback, which
-// keeps the record and tries again.
-func (s *Server) abandonStaged(token string, configs []string) {
-	ctx, cancel := context.WithTimeout(context.Background(), rollbackWait)
-	defer cancel()
-	for _, c := range configs {
-		if _, err := run(ctx, defaultCmdTimeout, "uci", "revert", c); err != nil {
-			s.rollback(token, reasonStagingFailed)
-			return
-		}
-	}
-	s.dropRecord(token)
-}
-
-// dropRecord forgets an apply that changed nothing. The snapshot goes unless the record on the flash
-// still names it: a start then restores the unchanged configs from it.
-func (s *Server) dropRecord(token string) {
-	s.mu.Lock()
-	p := s.pending[token]
-	delete(s.pending, token)
-	s.mu.Unlock()
-	if p == nil {
-		return
-	}
-	if err := s.savePending(); err != nil {
-		log.Printf("openwrt-mcp: apply %s: the record was not rewritten: %v", token, err)
-		if b, _ := os.ReadFile(s.pendingPath()); bytes.Contains(b, []byte(token)) {
-			return
-		}
-	}
-	_ = os.Remove(p.Snapshot)
 }
 
 func (s *Server) uciConfirm(ctx context.Context, token string) (string, string, error) {
@@ -562,221 +467,4 @@ func (s *Server) uciConfirm(ctx context.Context, token string) (string, string, 
 	_ = os.Remove(p.Snapshot)
 	return fmt.Sprintf("Confirmed. Rollback cancelled; changes to %s are permanent.", strings.Join(p.Configs, ", ")),
 		"confirmed " + token, nil
-}
-
-// Why a rollback runs, where it changes what the owner is told.
-const (
-	reasonCommitFailed  = "commit failed"
-	reasonStagingFailed = "staging failed"
-)
-
-// The wait before a restore that failed is tried again: it doubles, up to the second figure.
-// Variables only so a test can shorten them.
-var rollbackRetryFirst, rollbackRetryMax = 5 * time.Second, 5 * time.Minute
-
-const rollbackWait = 60 * time.Second
-
-// rollback restores the snapshot of a pending apply. The record and the snapshot go only once the
-// restore has succeeded; until then the record stays on the flash, no other apply goes in, and the
-// restore is tried again, here and after a restart. Running it again is harmless.
-func (s *Server) rollback(token, reason string) {
-	s.mu.Lock()
-	p := s.pending[token]
-	if p == nil || p.restoring || p.closing {
-		s.mu.Unlock()
-		return
-	}
-	p.restoring, p.reverting = true, true
-	if p.timer != nil {
-		p.timer.Stop()
-	}
-	s.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), rollbackWait)
-	defer cancel()
-	what := strings.Join(p.Configs, ", ")
-	err := s.restoreSnapshot(ctx, p.Snapshot, p.Configs)
-	if errors.Is(err, errSnapshotGone) {
-		// Nothing can bring the old config back, so trying again would only hold every other apply.
-		s.dropRecord(token)
-		s.auditRollback(token, OutcomeError, "ROLLBACK IMPOSSIBLE for "+what+": "+err.Error())
-		s.tellOwner(fmt.Sprintf("The change to %s could NOT be rolled back: its saved copy is gone. "+
-			"Check the router's configuration by hand.", what))
-		return
-	}
-	if err == nil {
-		// The record goes from the flash while the apply still counts as pending, so that no other
-		// apply starts before it has.
-		s.mu.Lock()
-		p.closing = true
-		s.mu.Unlock()
-		err = s.savePending()
-		s.mu.Lock()
-		if err == nil {
-			delete(s.pending, token)
-		} else {
-			p.closing = false
-		}
-		s.mu.Unlock()
-		if err != nil {
-			err = fmt.Errorf("restored, but the record could not be removed: %w", err)
-		}
-	}
-	if err != nil {
-		s.mu.Lock()
-		p.restoring = false
-		p.failures++
-		n := p.failures
-		delay := min(rollbackRetryFirst<<min(n-1, 16), rollbackRetryMax)
-		p.timer = time.AfterFunc(delay, func() { s.rollback(token, reason) })
-		s.mu.Unlock()
-		s.auditRollback(token, OutcomeError, fmt.Sprintf("ROLLBACK FAILED for %s (%s), trying again: %v", what, reason, err))
-		if n == 1 {
-			s.tellOwner(fmt.Sprintf("ROLLBACK FAILED: the change to %s was to be undone and was not. The router "+
-				"keeps trying, and takes no other change until it succeeds. Its log says why.", what))
-		}
-		return
-	}
-	_ = os.Remove(p.Snapshot)
-	s.auditRollback(token, OutcomeOK, fmt.Sprintf("rolled back %s (%s)", what, reason))
-	if p.failures > 0 || (reason != reasonCommitFailed && reason != reasonStagingFailed) {
-		s.tellOwner(fmt.Sprintf("The change to %s was rolled back (%s): the router has its old configuration.", what, reason))
-	}
-}
-
-// auditRollback writes a rollback's line. Every failed try of one apply after its first is folded.
-func (s *Server) auditRollback(token string, outcome Outcome, msg string) {
-	log.Printf("openwrt-mcp: %s", msg)
-	ev := AuditEvent{Time: nowISO(), Client: "<system>", Tool: "uci_rollback", Outcome: outcome, Summary: msg}
-	if outcome == OutcomeError {
-		s.audit.Fold(foldNote{key: "rollback-" + token, what: "failed rollbacks of apply " + token}, ev)
-		return
-	}
-	s.audit.Record(ev)
-}
-
-// maxNotices bounds what waits to be told to the owner while Telegram does not answer.
-const maxNotices = 8
-
-// tellOwner queues a message for the owner's chat on the router's own bot, with the time. With no
-// bot bound it waits for one; the audit log has the same facts either way.
-func (s *Server) tellOwner(text string) {
-	s.noticeMu.Lock()
-	s.notices = append(s.notices, time.Now().UTC().Format("15:04:05 UTC")+". "+text)
-	if len(s.notices) > maxNotices {
-		s.notices = s.notices[len(s.notices)-maxNotices:]
-	}
-	s.noticeMu.Unlock()
-	s.notifyBot()
-}
-
-// errSnapshotGone is a restore that can never succeed: the archive is not there.
-var errSnapshotGone = errors.New("the snapshot is missing")
-
-func (s *Server) restoreSnapshot(ctx context.Context, snapshot string, configs []string) error {
-	if _, err := os.Stat(snapshot); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %s", errSnapshotGone, snapshot)
-	} else if err != nil {
-		return fmt.Errorf("snapshot %s: %w", snapshot, err)
-	}
-	if out, err := run(ctx, defaultCmdTimeout, "tar", "-xzf", snapshot, "-C", uciConfigDir); err != nil {
-		return fmt.Errorf("restore failed: %w\n%s", err, out)
-	}
-	// tar does not sync, and the record goes once this returns.
-	for _, c := range configs {
-		if err := syncPath(path.Join(uciConfigDir, c)); err != nil {
-			return fmt.Errorf("restore failed: %w", err)
-		}
-	}
-	if err := syncPath(uciConfigDir); err != nil {
-		return fmt.Errorf("restore failed: %w", err)
-	}
-	for _, c := range configs {
-		if out, err := run(ctx, defaultCmdTimeout, "uci", "revert", c); err != nil {
-			return fmt.Errorf("dropping the staged changes of %s failed: %w\n%s", c, err, out)
-		}
-	}
-	if out, err := run(ctx, defaultCmdTimeout, "ubus", "call", "uci", "reload_config", "{}"); err != nil {
-		return fmt.Errorf("reload after restore failed: %w\n%s", err, out)
-	}
-	return nil
-}
-
-// savePending writes the records to the flash: a sidecar, synced, renamed over pending.json, and the
-// directory synced. With none left the file is removed, which a full disk allows too. A record that
-// is closing is left out.
-func (s *Server) savePending() error {
-	s.recordMu.Lock()
-	defer s.recordMu.Unlock()
-	s.mu.RLock()
-	var list []*pendingApply
-	for _, p := range s.pending {
-		if !p.closing {
-			list = append(list, p)
-		}
-	}
-	var b []byte
-	var err error
-	if len(list) > 0 {
-		b, err = json.Marshal(list)
-	}
-	s.mu.RUnlock()
-	if err != nil {
-		return err
-	}
-	if len(list) > 0 {
-		return atomicWriteFile(s.pendingPath(), b, 0o600)
-	}
-	if err := os.Remove(s.pendingPath()); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	return syncPath(s.statePath)
-}
-
-// recoverPending rolls back any apply that was still unconfirmed when we stopped.
-// A restart during the confirmation window means nobody ever vouched for the change.
-func (s *Server) recoverPending() {
-	b, err := os.ReadFile(s.pendingPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	var list []*pendingApply
-	if err == nil {
-		err = json.Unmarshal(b, &list)
-	}
-	var good []*pendingApply
-	for _, p := range list {
-		if p != nil && p.Token != "" && p.Snapshot != "" && len(p.Configs) > 0 {
-			good = append(good, p)
-		}
-	}
-	if err != nil || len(good) != len(list) {
-		s.setRecordAside()
-	}
-	s.mu.Lock()
-	for _, p := range good {
-		p.reverting = true
-		s.pending[p.Token] = p
-	}
-	s.mu.Unlock()
-	for _, p := range good {
-		log.Printf("openwrt-mcp: unconfirmed apply %s found at startup, rolling back", p.Token)
-		s.rollback(p.Token, "the daemon restarted before it was confirmed")
-	}
-}
-
-// setRecordAside keeps a record that cannot be read, under another name, and says so: nothing can be
-// rolled back from it, and the next apply would write over it.
-func (s *Server) setRecordAside() {
-	aside := fmt.Sprintf("%s.unreadable-%d", s.pendingPath(), time.Now().UnixNano())
-	if err := os.Rename(s.pendingPath(), aside); err != nil {
-		aside = s.pendingPath()
-	}
-	msg := "the record of a pending change could not be read, so it was not rolled back; it is kept as " +
-		aside + ", and the saved configs are in " + s.rollbackDir()
-	log.Printf("openwrt-mcp: %s", msg)
-	s.audit.Record(AuditEvent{Time: nowISO(), Client: "<system>", Tool: "uci_rollback", Outcome: OutcomeError, Summary: msg})
-	s.tellOwner("The router found " + msg + ". Check its configuration.")
 }

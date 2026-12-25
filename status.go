@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -36,10 +38,14 @@ type statusReport struct {
 	// OwnerBot is the router's own bot (ownbot.go): whether it is set up, and where held changes are
 	// approved.
 	OwnerBot ownerBotStatus `json:"owner_bot"`
-	Clients  []clientReport `json:"clients"`
-	Policies []policyReport `json:"policies"`
-	Audit    []auditRow     `json:"audit"`
-	Counts   map[string]int `json:"counts"`
+	// BotAPI is the server the router's own bot speaks to: a host and, at most, a port.
+	BotAPI string `json:"bot_api"`
+	// Rollbacks is what pending.json holds: applies not yet confirmed or not yet undone.
+	Rollbacks []rollbackReport `json:"rollbacks"`
+	Clients   []clientReport   `json:"clients"`
+	Policies  []policyReport   `json:"policies"`
+	Audit     []auditRow       `json:"audit"`
+	Counts    map[string]int   `json:"counts"`
 }
 
 // capabilities are guarantees this binary makes, by name, so a caller can ask for the
@@ -86,6 +92,34 @@ func capabilities() map[string]bool {
 		// page that set the bot up need not (ownbot.go ownerBotEvent).
 		"owner_bot_tells_the_router": true,
 	}
+}
+
+// rollbackReport is one record of pending.json, without its token: that confirms an apply.
+type rollbackReport struct {
+	State   string   `json:"state"` // intent, armed, reverting, failed, conflict or unreadable
+	Configs []string `json:"configs,omitempty"`
+	Left    []string `json:"left,omitempty"` // conflict: the configs not restored
+	Copy    string   `json:"copy,omitempty"` // where the saved configs are
+}
+
+func rollbackStatus(statePath string) []rollbackReport {
+	good, broken := readRecord(path.Join(statePath, "pending.json"))
+	out := []rollbackReport{}
+	for _, p := range good {
+		state := p.State
+		if state == "" {
+			state = stateArmed // a record 0.5.0 wrote
+		}
+		out = append(out, rollbackReport{State: state, Configs: p.Configs, Left: p.Left, Copy: p.Snapshot})
+	}
+	aside, _ := filepath.Glob(path.Join(statePath, "pending.json.unreadable-*"))
+	if broken {
+		aside = append(aside, path.Join(statePath, "pending.json"))
+	}
+	for _, f := range aside {
+		out = append(out, rollbackReport{State: "unreadable", Copy: f})
+	}
+	return out
 }
 
 type clientReport struct {
@@ -199,6 +233,8 @@ func runStatus(configPath, statePath string, auditLines int, asJSON bool) error 
 		Capabilities:      capabilities(),
 		ThrottlePersisted: persisted,
 		OwnerBot:          ownerBotStatusOf(statePath),
+		BotAPI:            cfg.botAPI().Authority,
+		Rollbacks:         rollbackStatus(statePath),
 		Counts:            map[string]int{},
 	}
 
@@ -349,6 +385,16 @@ func writeStatusText(w io.Writer, r statusReport) error {
 	fmt.Fprintf(w, "%d paired client(s), %d policy/policies\n", len(r.Clients), len(r.Policies))
 	if !r.ThrottlePersisted {
 		fmt.Fprintln(w, "  the second-factor throttle is not reaching the disk: the daemon is counting in memory")
+	}
+	if r.BotAPI != telegramHost {
+		fmt.Fprintf(w, "  the router's bot speaks to %s\n", r.BotAPI)
+	}
+	for _, rb := range r.Rollbacks {
+		line := "  rollback " + rb.State + ": " + strings.Join(rb.Configs, ", ")
+		if len(rb.Left) > 0 {
+			line += " (not restored: " + strings.Join(rb.Left, ", ") + ")"
+		}
+		fmt.Fprintf(w, "%s, %s\n", line, rb.Copy)
 	}
 	for _, c := range r.Clients {
 		fmt.Fprintf(w, "  %s (%d policy/policies)\n", c.Name, c.Policies)

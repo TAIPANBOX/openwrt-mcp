@@ -110,10 +110,11 @@ and the owner's MCP client and its token are no longer paired.
 **The transport, two ways.**
 
 - **A2, through a pipe that sees ciphertext.** The listener gains one duty: it serves one more
-  socket, and for each connection the helper makes to it, it opens TCP to `api.telegram.org:443` and
+  socket, and for each connection the helper makes to it, it opens TCP to `api.telegram.org:443` (or the
+  operator's own `bot_api`, [security.md](security.md#another-bot-api)) and
   copies bytes both ways. It takes no request: there is no host or port to name. The helper checks
-  the pipe's uid with `SO_PEERCRED`, does the TLS handshake for `api.telegram.org` over that
-  connection and verifies the certificate against the system roots, so the listener carries TLS
+  the pipe's uid with `SO_PEERCRED`, does the TLS handshake for that name over the
+  connection and verifies the certificate against the system roots (or `bot_api_ca`), so the listener carries TLS
   records it has no key for. It can delay or drop them, as it can drop any call today, and it can
   neither read nor alter them. Invariant 12 stays as written: the helper opens no IP socket.
 - **A1, the helper dials itself**, with a dialer fixed to `api.telegram.org`, as rollcall's channel
@@ -181,8 +182,8 @@ is held already.
 - Mutants, each caught by a named test: a press put on the record of another message; a press taken
   from another id; a factor taken with no prompt; the message read before it is deleted; the MCP
   approver path left open; the certificate not verified.
-- A gate: the helper's Telegram client dials the pipe's socket only and names `api.telegram.org` only;
-  the pipe dials `api.telegram.org:443` only; teeth for each.
+- A gate: the helper's Telegram client dials the pipe's socket only and names `api.telegram.org`, or
+  the config's `bot_api`, only; the pipe dials that address only; teeth for each.
 - The vlab: the stand-in served as `api.telegram.org` on forge, its CA in the virtual router's trust
   store, the whole flow through both parts as procd starts them. Then one run on a Flint 2 with the
   owner's phone: one card, one tap, one message, as on 2026-10-22.
@@ -383,9 +384,9 @@ routes the owner's factor back through the listener and must turn it red.
 - **The pipe.** The listener serves `/var/run/openwrt-mcp-relay/telegram.sock`, in a directory
   `openwrt-mcp:openwrt-mcp 0700` that the init script makes, and serves only a peer whose
   `SO_PEERCRED` uid is 0. For each connection it dials `api.telegram.org:443` itself, a name fixed in
-  its code, and copies bytes both ways, at most four connections at once, each cut after two minutes
+  its code unless the router's config names another (`bot_api`, which the helper tells it), and copies bytes both ways, at most four connections at once, each cut after two minutes
   without a byte. The helper connects to that socket, checks that the other end is the listener's
-  uid, and runs TLS for `api.telegram.org` over it against the system's roots, TLS 1.2 at least, with
+  uid, and runs TLS for that name over it against the system's roots (or `bot_api_ca`), TLS 1.2 at least, with
   no proxy. The other way was a descriptor passed over the socket (`SCM_RIGHTS`): it would put a TCP
   socket in the helper's hands, so invariant 12 would hold only by agreement, and the helper would
   have to check what kind of socket it had been given. The copy costs the listener a few kilobytes a

@@ -64,6 +64,7 @@ case "$cmd" in
 		img after-commit-$2 ;;
 	revert)
 		img before-revert-$2
+		if [ -e "` + r.ctl + `/fail-revert" ]; then echo "uci: forced failure" >&2; exit 1; fi
 		rm -f "` + r.staged + `/$2" ;;
 esac
 exit 0
@@ -506,7 +507,7 @@ func TestTheSnapshotIsSyncedBeforeTheRecord(t *testing.T) {
 		}
 		return -1
 	}
-	snap := at(func(n string) bool { return strings.HasSuffix(n, ".tar.gz") })
+	snap := at(func(n string) bool { return strings.Contains(n, ".tar.gz") })
 	dir := at(func(n string) bool { return n == filepath.Join(r.stateDir, "rollback") })
 	record := at(func(n string) bool { return strings.Contains(n, "pending.json") })
 	if snap < 0 || dir < 0 || record < 0 || snap > record || dir > record {

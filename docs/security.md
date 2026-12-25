@@ -394,8 +394,11 @@ config server
 `bot_api` is `https://host` or `https://host:port` and nothing else; `bot_api_ca` is an absolute path to
 a PEM file that replaces the system's roots, so only that CA is trusted. Without `bot_api` the bot
 speaks to `api.telegram.org` against the system's roots, as before. TLS is always checked against the
-name in the address. A bad address or CA file stops the configuration from loading, so the daemon does
-not start; restart it after changing either. The operator sets both by hand: `uci_apply` refuses to.
+name in the address. The CA file belongs to root and nobody else can write to it. A bad address or CA
+file stops the configuration from loading: the daemon does not start, and one that runs keeps the
+previous configuration. A change of either option is picked up as the config file changes; a change of
+the CA file alone needs a restart. The operator sets both by hand: `uci_apply` refuses to set them, to
+remove them, or to remove or retype the `server` section.
 
 **What the relay sees.** TLS ends at the relay, so it reads everything the bot sends and receives: the
 cards, the taps, the owner's PIN and code messages, the chat and message ids, and the token or the

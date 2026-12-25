@@ -11,7 +11,8 @@
 #          capability (all five lists of its file are empty), may start no program (its filter kills
 #          execve), has no ubus ACL, and reads no file of the daemon's state. It also serves the pipe
 #          the router's own bot reaches Telegram through: for each connection from root it dials
-#          api.telegram.org:443 and copies bytes it has no key for (the TLS is the helper's).
+#          api.telegram.org:443, or the config's bot_api, and copies bytes it has no key for (the
+#          TLS is the helper's).
 #
 # Both get no_new_privs, and procd applies each capability file only through ujail, so each has a
 # bare jail line: procd then runs `ujail [-U openwrt-mcp -G openwrt-mcp] -C <file> -c -- ...`, which

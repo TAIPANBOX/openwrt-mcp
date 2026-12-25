@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -103,6 +104,13 @@ func readBotCA(name string) ([]byte, error) {
 	if !st.Mode().IsRegular() || st.Size() > maxCAFile {
 		return nil, fmt.Errorf("bad 'bot_api_ca' %q: want a file of at most %d bytes", name, maxCAFile)
 	}
+	// Whoever can write this file chooses who is trusted with the owner's PIN and code.
+	if o, ok := st.Sys().(*syscall.Stat_t); ok && o.Uid != 0 && int(o.Uid) != os.Geteuid() {
+		return nil, fmt.Errorf("bad 'bot_api_ca' %q: it belongs to neither root nor this daemon", name)
+	}
+	if st.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("bad 'bot_api_ca' %q: others can write to it", name)
+	}
 	b, err := os.ReadFile(name)
 	if err != nil {
 		return nil, fmt.Errorf("bad 'bot_api_ca': %w", err)
@@ -174,7 +182,9 @@ func newTelegramClient(token string, d pipeDialer, api botAPI, roots *x509.CertP
 		IdleConnTimeout:        90 * time.Second,
 		MaxResponseHeaderBytes: 16 << 10,
 	}
-	return &telegramClient{token: token, api: api, hc: &http.Client{Transport: tr}}
+	// The Bot API answers; it sends nobody elsewhere.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &telegramClient{token: token, api: api, hc: &http.Client{Transport: tr, CheckRedirect: noRedirect}}
 }
 
 // telegramError is an answer of Telegram's that says no. code is its error_code (401 for a token

@@ -36,7 +36,7 @@ in a tool's input handling was root on the router.
 | Capabilities | none: all five lists of `/etc/capabilities/openwrt-mcp-serve.json` are empty | the nine of `/etc/capabilities/openwrt-mcp.json`, as in the first step |
 | `no_new_privs` | yes | yes |
 | Seccomp | the daemon's list, and `execve` and `execveat`: it starts no program | the daemon's list |
-| Network | listens on `127.0.0.1:8730` and refuses any other address; serves the pipe the router's own bot reaches Telegram through, and dials `api.telegram.org:443` for it | none: no IP socket at all; its bot's TLS runs over the listener's pipe |
+| Network | listens on `127.0.0.1:8730` and refuses any other address; serves the pipe the router's own bot reaches Telegram through, and dials `api.telegram.org:443` (or the config's `bot_api`) for it | none: no IP socket at all; its bot's TLS runs over the listener's pipe |
 | ubus | no ACL: every call is refused | root |
 | Files of the daemon | none; even its listen address comes from the helper | all of `/etc/openwrt-mcp` and the configs |
 | Parses | HTTP, the Origin header, the bearer header, MCP's JSON-RPC and sessions, each tool's JSON schema | one frame per connection, of one strict JSON shape, from one peer |

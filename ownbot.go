@@ -1016,10 +1016,10 @@ func (b *ownerBot) tellNotices(ctx context.Context, tc *telegramClient, now time
 			b.s.noticeMu.Unlock()
 			return
 		}
-		text := b.s.notices[0]
+		n := b.s.notices[0]
 		b.s.noticeMu.Unlock()
 		cctx, cancel := context.WithTimeout(ctx, telegramCallWait)
-		_, err := tc.send(cctx, b.owner, text, nil)
+		_, err := tc.send(cctx, b.owner, n.text, nil)
 		cancel()
 		if err != nil {
 			b.noteLocked("", fmt.Errorf("a notice: %w", err))
@@ -1028,10 +1028,13 @@ func (b *ownerBot) tellNotices(ctx context.Context, tc *telegramClient, now time
 		}
 		delete(b.retry, noticeRetry)
 		b.s.noticeMu.Lock()
-		if len(b.s.notices) > 0 && b.s.notices[0] == text {
+		if len(b.s.notices) > 0 && b.s.notices[0] == n {
 			b.s.notices = b.s.notices[1:]
 		}
 		b.s.noticeMu.Unlock()
+		if n.token != "" {
+			b.s.markTold(n.token)
+		}
 	}
 }
 
@@ -1142,7 +1145,11 @@ func timerLine(v actionView) string {
 	if err != nil {
 		return ""
 	}
-	return "on a rollback timer: it is undone at " + t.UTC().Format("15:04:05") + " UTC unless it is confirmed " +
+	// Both: a router with no clock of its own may be wrong about the date until NTP, and a message
+	// can be read the next day.
+	in := max(int(time.Until(t).Round(time.Minute)/time.Minute), 0)
+	return fmt.Sprintf("on a rollback timer: it is undone in %d min, at %s UTC, unless it is confirmed ", in,
+		t.UTC().Format("2006-01-02 15:04:05")) +
 		"before then. The agent confirms it (uci_confirm) once it has checked the router; if its turn has ended, " +
 		"ask it to."
 }

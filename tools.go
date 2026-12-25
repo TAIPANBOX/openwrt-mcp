@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,10 @@ import (
 )
 
 const defaultCmdTimeout = 30 * time.Second
+
+// pipeWait is how long a command's output is waited for once the command is over: a child it left
+// running keeps the pipes open, and a call that waits for it holds whatever its caller holds.
+const pipeWait = 2 * time.Second
 
 // run executes argv directly -- never through a shell -- so there is no quoting or
 // injection surface regardless of what the model puts in the arguments.
@@ -34,6 +39,7 @@ func runIn(ctx context.Context, timeout time.Duration, dir string, env []string,
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = pipeWait
 	cmd.Dir = dir
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
@@ -41,6 +47,9 @@ func runIn(ctx context.Context, timeout time.Duration, dir string, env []string,
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // it succeeded; a child it left behind still holds the pipe
+	}
 	out := stdout.String()
 	if e := strings.TrimSpace(stderr.String()); e != "" {
 		if out != "" {
@@ -64,10 +73,14 @@ func runStdin(ctx context.Context, timeout time.Duration, stdin string, argv ...
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = pipeWait
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // it succeeded; a child it left behind still holds the pipe
+	}
 	out := stdout.String()
 	if e := strings.TrimSpace(stderr.String()); e != "" {
 		if out != "" {
