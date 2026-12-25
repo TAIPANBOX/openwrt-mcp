@@ -31,7 +31,7 @@ MUTANTS = [
      "TestAFullDiskAppliesNothing"),
     ("the record is written without a rename and a sync", "server.go",
      "return atomicWriteFile(s.pendingPath(), b, 0o600)", "return os.WriteFile(s.pendingPath(), b, 0o600)",
-     "TestAConfirmThatCannotBeRecordedStaysArmed"),
+     "TestTheSnapshotIsSyncedBeforeTheRecord"),
     ("the snapshot is not synced", "server.go",
      "if err := syncPath(snapshot); err != nil {", "if err := error(nil); err != nil {",
      "TestTheSnapshotIsSyncedBeforeTheRecord"),
