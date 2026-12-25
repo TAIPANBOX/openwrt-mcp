@@ -230,6 +230,33 @@
       "name": "ubus_list"
     },
     {
+      "description": "Look at the router's live state: the board, uptime and memory, interfaces and devices, Wi-Fi radios and clients, DHCP leases, services, and the traffic monitor where it is installed. It changes nothing: it makes only the reads on its own list, with only their own arguments. The reads are dhcp.ipv6leases, iwinfo.assoclist, iwinfo.devices, iwinfo.info, luci-rpc.getDHCPLeases, luci-rpc.getHostHints, luci-rpc.getNetworkDevices, netryx.alerts, netryx.apps, netryx.devices, netryx.rules, netryx.status, netryx.usage, network.device.status, network.interface.*.status, network.interface.dump, rc.list, system.board, system.info. Policy scope is the string \"\u003cobject\u003e.\u003cmethod\u003e\", matched as a pair.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "description": "JSON arguments for the method; omit for none",
+            "type": "object"
+          },
+          "method": {
+            "description": "method to call on that object, e.g. 'status'",
+            "type": "string"
+          },
+          "object": {
+            "description": "ubus object name, e.g. 'network.interface.lan' or 'iwinfo'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "method"
+        ],
+        "type": "object"
+      },
+      "name": "ubus_read"
+    },
+    {
       "description": "Change router configuration safely. Stages the given UCI changes, commits them, and applies with a rollback timer armed: if uci_confirm is not called before the timeout, the router automatically reverts the whole change. Use this rather than 'uci' via exec -- it is the only path that cannot strand you with an unreachable router.\n\nA change sets an option, or -- with 'type' and no 'option' -- creates a named section, so whole objects can be added in one rollback-armed step. To add a static DHCP lease:\n  {config:dhcp, section:pi, type:host}\n  {config:dhcp, section:pi, option:mac, value:'88:a2:9e:8a:e4:15'}\n  {config:dhcp, section:pi, option:ip,  value:'192.168.0.141'}\nChanges apply in order, so the creating change must come first. Omit 'option' with 'delete' to remove a whole section.\n\nPolicy scope is \"\u003cconfig\u003e.\u003csection\u003e.\u003coption\u003e\", or \"\u003cconfig\u003e.\u003csection\u003e\" for a section-level change; all must be covered by one policy.\n\nA change that opens the router to the internet, weakens the firewall, changes VPN routing, DNS or the time servers, or opens a Wi-Fi without a password into a trusted network may answer HELD \u003cid\u003e: it then waits for the owner's approval and nothing was applied. Do not retry it.",
       "inputSchema": {
         "additionalProperties": false,

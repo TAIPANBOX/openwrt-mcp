@@ -489,6 +489,16 @@ var toolSpecs = []toolSpec{
 			return ubusCall(ctx, in)
 		}),
 
+	toolOf("ubus_read",
+		"Look at the router's live state: the board, uptime and memory, interfaces and devices, Wi-Fi radios and "+
+			"clients, DHCP leases, services, and the traffic monitor where it is installed. It changes nothing: it "+
+			"makes only the reads on its own list, with only their own arguments. The reads are "+
+			strings.Join(ubusReadNames(), ", ")+". Policy scope is the string \"<object>.<method>\", matched as a pair.",
+		ubusReadShape,
+		func(ctx context.Context, s *Server, client string, in ubusCallIn) (string, string, error) {
+			return ubusCall(ctx, in)
+		}),
+
 	toolOf("uci_apply",
 		"Change router configuration safely. Stages the given UCI changes, commits them, and applies "+
 			"with a rollback timer armed: if uci_confirm is not called before the timeout, the router "+

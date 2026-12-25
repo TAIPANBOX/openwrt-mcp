@@ -19,6 +19,7 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NAME = "mutate-rollback"
 CUT = "TestACutBetweenAnyTwoStepsEndsRolledBackOrUnchanged"
 
 # (what it breaks, file, the text, what it becomes, the test that must go red)
@@ -211,7 +212,7 @@ def main():
     if failed:
         print("\n".join("FAIL " + f for f in failed))
         sys.exit(1)
-    print(f"mutate-rollback: {len(picked)} mutants, all caught")
+    print(f"{NAME}: {len(picked)} mutants, all caught")
 
 
 if __name__ == "__main__":

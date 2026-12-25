@@ -1,6 +1,6 @@
 # The tools
 
-openwrt-mcp exposes sixteen generic tools rather than a hand-written catalogue of router features.
+openwrt-mcp exposes seventeen generic tools rather than a hand-written catalogue of router features.
 `ubus list -v` already describes every object, method and argument signature on the router, so the
 agent discovers what this router can do instead of trusting a list that goes stale with each
 firmware update. On a GL.iNet router that means the vendor's own `gl-*` objects come through
@@ -10,9 +10,10 @@ Every tool runs behind the same gate (shown in [call.svg](call.svg)): the client
 standing policy, for a client with an approval section the owner's rules, the second factor, and
 the audit log. Nothing is granted by default.
 
-- [The sixteen tools](#the-sixteen-tools)
+- [The seventeen tools](#the-seventeen-tools)
 - [Granting a tool](#granting-a-tool)
 - [`ubus_call`: object and method pairs](#ubus_call-grants-are-object-and-method-pairs)
+- [`ubus_read`: looks and changes nothing](#ubus_read-looks-and-changes-nothing)
 - [`uci_apply`: changes with an armed rollback](#uci_apply-changes-with-an-armed-rollback)
 - [`uci_apply` never makes the router run code](#uci_apply-never-makes-the-router-run-code)
 - [`uci_get`: the read path](#uci_get-the-read-path)
@@ -21,12 +22,13 @@ the audit log. Nothing is granted by default.
 - [`wg_new_client`](#wg_new_client)
 - [How much a tool returns](#how-much-a-tool-returns)
 
-## The sixteen tools
+## The seventeen tools
 
 | Tool | Policy scope | |
 |---|---|---|
 | `ubus_list` | *(ungated)* | Objects, methods and argument signatures. The discovery tool: introspection returns method names and argument types, never configuration data, and without it an agent cannot discover what to ask for. |
 | `ubus_call` | `<object>.<method>`, matched as a pair | The workhorse: netifd, wireless, dnsmasq, iwinfo, luci-rpc, `gl-*`. A grant covers the object and the method it names; see [below](#ubus_call-grants-are-object-and-method-pairs). Replies over 8 KB have long arrays pruned; see [How much a tool returns](#how-much-a-tool-returns). |
+| `ubus_read` | `<object>.<method>`, matched as a pair | The router's live state and nothing else: a closed list of reads, each with its own arguments; see [below](#ubus_read-looks-and-changes-nothing). |
 | `uci_apply` | `<config>.<section>.<option>`, or `<config>.<section>` for a section-level change | Check, snapshot, stage, commit, reload, rollback armed. Sets options, and creates or deletes whole sections. Every scope must be covered by one policy. |
 | `uci_confirm` | *(tool-level)* | Cancels the rollback timer of a pending `uci_apply`. |
 | `uci_get` | `<config>`, `<config>.<section>` or `<config>.<section>.<option>` | Reads configuration as `config.section.option=value` lines, narrowed by config, section or option: the read path `uci_apply` lacks, safer than an exec shell for inspecting state first. A section- or option-level read is covered by a `<config>.*` grant; a whole-config read needs `<config>`. Secret values read `'<redacted>'`. |
@@ -102,7 +104,32 @@ underscores, a method is the same without dots, and neither begins with a dash. 
 grants need the forms above now.
 
 A grant of `ubus_call` on `system.*` also covers `system.reboot`. Grant methods by name for anything
-that should stay read-only.
+that should stay read-only, or grant `ubus_read` instead.
+
+## `ubus_read` looks and changes nothing
+
+`ubus_read` makes only the calls on a list built into the program, whatever its grant says, so a gateway or
+a person that sees its name knows that nothing changes. A grant narrows the list, by object and method pairs
+as above, and `ubus_read` needs one of its own: a grant of `ubus_call` does not cover it.
+
+| Read | Arguments it takes |
+|---|---|
+| `system.board`, `system.info` | none |
+| `network.interface.dump`, `network.interface.<name>.status` | none |
+| `network.device.status` | `name` |
+| `iwinfo.devices` | none |
+| `iwinfo.info` | `device` |
+| `iwinfo.assoclist` | `device`, `mac` |
+| `dhcp.ipv6leases` | none |
+| `luci-rpc.getDHCPLeases` | `family` |
+| `luci-rpc.getHostHints`, `luci-rpc.getNetworkDevices` | none |
+| `rc.list` | `name`, `skip_running_check` |
+| `netryx.status`, `.devices`, `.rules`, `.alerts` | none |
+| `netryx.apps`, `netryx.usage` | `mac` |
+
+A Wi-Fi scan is not on it, since it takes the radio off its channel; nor are `network.wireless` and
+`service.list`, whose answers hold keys and other packages' environments. Its answers hold names that devices
+on the network choose for themselves, so they are untrusted text to the agent, like a log.
 
 ## `uci_apply`: changes with an armed rollback
 

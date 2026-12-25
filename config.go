@@ -500,13 +500,13 @@ func firstUncovered(tool string, globs, scopes []string) (string, bool) {
 	return "", true
 }
 
-// scopeCovered reports whether one of a policy's globs covers a scope. For ubus_call a scope
+// scopeCovered reports whether one of a policy's globs covers a scope. For ubus_call and ubus_read a scope
 // is an object and a method, and a glob covers it only when it covers the object and the method
 // separately. A glob's object part ends at its last dot, so "network.*" covers the object
 // "network" and its methods, and not "network.interface.lan", whose name merely begins the same
 // way.
 func scopeCovered(tool string, globs []string, scope string) bool {
-	if tool != "ubus_call" {
+	if tool != "ubus_call" && tool != "ubus_read" {
 		return matchAny(globs, scope)
 	}
 	obj, method, ok := splitUbusScope(scope)

@@ -437,7 +437,7 @@ func TestNoMCPToolResetsTheThrottle(t *testing.T) {
 	}
 	sortStrings(names)
 	want := "action_approve action_list action_reject action_status action_withdraw apk_add exec logread mfa_lock " +
-		"mfa_unlock ubus_call ubus_list uci_apply uci_confirm uci_get wg_new_client"
+		"mfa_unlock ubus_call ubus_list ubus_read uci_apply uci_confirm uci_get wg_new_client"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("the tools are %q; a new one is a new way to reach the count, so look at it and then change this list", got)
 	}

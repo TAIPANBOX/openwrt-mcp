@@ -180,6 +180,14 @@ Guarantees from earlier waves are not numbered here; they are stated in `docs/se
 (`features/uci-apply-no-code-exec.feature`), and `apk_add` installs from the official feeds only
 (`features/apk-add-official-feed.feature`).
 
+15. **`ubus_read` can only look.** What it calls is a closed list in ubus_read.go, by object and method, each
+   with its own typed arguments; a call off the list is refused before any grant is read, and a policy
+   narrows the list and never widens it. A method joins it only when it changes nothing, starts nothing on
+   the air and answers no secret. It needs a grant of its own: a grant of `ubus_call` does not cover it, nor
+   the other way round.
+   `@decided 2026-12-25`: looking gets a tool of its own, so a gateway can tell it from changing by name.
+   (test: `features/ubus-read.feature`, every scenario bound; mutants: `scripts/mutate-read.py`)
+
 ## Gates
 
 ```sh
@@ -196,6 +204,7 @@ python3 scripts/mutate-held.py
 python3 scripts/mutate-split.py
 python3 scripts/mutate-ownbot.py
 python3 scripts/mutate-rollback.py
+python3 scripts/mutate-read.py
 ./scripts/test-real-uci.sh   # needs docker
 ```
 

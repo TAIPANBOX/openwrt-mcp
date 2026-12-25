@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**An agent can look at the router through a tool that can do nothing else.**
+
+- `ubus_read` makes only the ubus reads on a list built into the program (the board, uptime, interfaces,
+  Wi-Fi clients, leases, services, netryx), each with its own typed arguments. A grant narrows the list and
+  cannot widen it. A gateway in front of the agent can now let it look after it has read untrusted text and
+  still refuse it a change. It needs a grant of its own; `ubus_call` works as before.
+- The README's read-only example granted `ubus_call` on `network.*`, which also covers `network.reload`. It
+  grants `ubus_read` now.
+
 ## v0.5.0-taipanbox.13 (binary version 0.5.0.13)
 
 Released 2026-12-25.

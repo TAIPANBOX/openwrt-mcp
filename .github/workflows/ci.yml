@@ -100,6 +100,7 @@ jobs:
   #   mutate-ownbot    the owner's approval past the listener
   # The two longest run in two halves.
   #   mutate-rollback  the rollback of uci_apply under a cut, a full disk, two applies and a restore that fails
+  #   mutate-read      ubus_read changes nothing
   mutants:
     runs-on: ubuntu-latest
     strategy:
@@ -111,6 +112,7 @@ jobs:
           - {script: mutate-ownbot, part: 1/2}
           - {script: mutate-ownbot, part: 2/2}
           - {script: mutate-rollback}
+          - {script: mutate-read}
           - {script: mutate-split}
     steps:
       - uses: actions/checkout@v7
