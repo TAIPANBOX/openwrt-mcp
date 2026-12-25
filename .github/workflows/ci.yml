@@ -97,7 +97,8 @@ jobs:
   # and the test named for it must go red. A job each, since together they are most of CI's time.
   #   mutate-held      held-action approval
   #   mutate-split     the listener holds no root
-  #   mutate-ownbot    the owner's approval past the listener, in two halves
+  #   mutate-ownbot    the owner's approval past the listener
+  # The two longest run in two halves.
   #   mutate-rollback  the rollback of uci_apply under a cut, a full disk, two applies and a restore that fails
   mutants:
     runs-on: ubuntu-latest
@@ -105,7 +106,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {script: mutate-held}
+          - {script: mutate-held, part: 1/2}
+          - {script: mutate-held, part: 2/2}
           - {script: mutate-ownbot, part: 1/2}
           - {script: mutate-ownbot, part: 2/2}
           - {script: mutate-rollback}

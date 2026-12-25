@@ -41,7 +41,7 @@ if ! GATE_REPO="$WORK/repo" "$GATE" >/dev/null 2>&1; then
 	rc=1
 fi
 
-fresh; edit '/{script: mutate-held}/d'; red "a script taken out of the matrix" "not in the matrix"
+fresh; edit '/{script: mutate-held,/d'; red "a script taken out of the matrix" "not in the matrix"
 fresh; edit 's/{script: mutate-split}/{script: mutate-split}\n          - {script: mutate-gone}/'; red "an entry for no file" "there is no"
 fresh; edit '/part: 2\/2}/d'; red "half of a script's parts taken out" "parts once"
 fresh; edit 's/part: 2\/2}/part: 1\/2}/'; red "one part twice and the other never" "parts once"
