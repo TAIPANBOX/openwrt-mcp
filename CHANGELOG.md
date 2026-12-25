@@ -14,9 +14,11 @@ Released 2026-12-25.
   owner's approval: two applies, or an apply and an approval, cannot both pass.
 - A batch that fails while staging reverts every config it staged into. A read of the uncommitted
   changes that fails now refuses the apply, and a reload that fails after the commit is said.
-- A restore replaces each config whole, by rename, keeping mode, owner and symlinks. It no longer
-  overwrites a file somebody changed after the apply: that file is left, the others are restored, and
-  the audit log and the owner's chat name it.
+- A restore replaces each config whole, by rename, keeping mode, owner and symlinks. The first one
+  puts every config back, also one rewritten, emptied or removed in the window; a content that is
+  neither the old one nor what the apply left is copied to `rollback/kept-<token>-<config>` first, and
+  the audit log, the owner's chat and `status` name it. Those copies hold secrets and are removed by
+  hand. A later try, after a failed reload say, leaves a file changed since and names it.
 - A rollback that fails keeps its record and saved copy, is tried again (5 s doubling to 5 min, across
   restarts), cannot be confirmed away and is said in the owner's chat. A saved copy that does not read
   is given up after five tries; [docs/tools.md](docs/tools.md) says how to clear that. The reload runs

@@ -4,8 +4,10 @@ package main
 // when it cannot run.
 //
 // The record (pending.json) is written before the first commit and removed only once the change was
-// confirmed or undone. A restore puts a config back only while it still is what the apply left or
-// what the saved copy holds: a file somebody changed since is left as it is, and said.
+// confirmed or undone. The first restore that succeeds puts every config back, whatever it holds: a
+// change nobody confirmed is undone, also when a service rewrote the file or a cut emptied it. A
+// content that is neither the old one nor what the apply left is copied aside first. Once the files
+// are back, a later try leaves one somebody changed since, and says so.
 
 import (
 	"archive/tar"
@@ -41,9 +43,12 @@ const (
 	// stateFailed is a restore given up because the saved copy does not read. It holds every other
 	// apply until a person clears it.
 	stateFailed = "failed"
-	// stateConflict is a restore that left a config alone because it changed after the apply. Nothing
-	// more is tried, and it holds nothing.
+	// stateConflict is a restore that left a config alone because it changed after the files had been
+	// put back. Nothing more is tried, and it holds nothing.
 	stateConflict = "conflict"
+	// stateReplaced is a finished restore that replaced a config somebody changed after the apply.
+	// Nothing more is tried, it holds nothing, and the record says where the copies are.
+	stateReplaced = "replaced"
 )
 
 type pendingApply struct {
@@ -61,6 +66,9 @@ type pendingApply struct {
 	After  map[string]string `json:"after,omitempty"`
 	// Restored says the files have been put back once, so that a later try knows what they were.
 	Restored bool `json:"restored,omitempty"`
+	// Changed names the configs the restore replaced though they no longer held what the apply left,
+	// each with the path of the copy taken first, or "" when no copy could be saved.
+	Changed map[string]string `json:"changed,omitempty"`
 	// Left names the configs a restore did not touch.
 	Left []string `json:"left,omitempty"`
 	// Told says the owner's chat has been told how this record ended.
@@ -295,14 +303,48 @@ func syncPath(name string) error {
 	return syncFile(f)
 }
 
-// mayReplace says whether a config that no longer holds what the saved copy does is still the
-// apply's own work, to be undone. A record with no hashes is 0.5.0's, restored as it always was; one
-// that never got as far as the hash of the change is restored once.
+// mayReplace says whether a config that no longer holds what the saved copy does is to be put back.
+// Until the files have been restored once, always: nobody confirmed the change, and whatever is there
+// now may be the change still, rewritten or cut short. After that only the apply's own content is
+// undone. A record with no hashes is 0.5.0's, restored as it always was.
 func (p *pendingApply) mayReplace(config, now string) bool {
-	if len(p.Before) == 0 || (p.After[config] == "" && !p.Restored) {
+	if len(p.Before) == 0 || !p.Restored {
 		return true
 	}
 	return now != "" && now == p.After[config]
+}
+
+// keepChanged copies aside what a config holds before the first restore replaces it, when that is
+// neither what the saved copy holds nor what the apply left, and records it before the file goes. A
+// copy that cannot be saved does not stop the restore: undoing the change matters more.
+func (s *Server) keepChanged(p *pendingApply, config string, data []byte, now string) {
+	if p.Restored || p.After[config] == "" || len(data) == 0 || now == p.After[config] {
+		return
+	}
+	// Never over an earlier copy: a try that failed may have left one of another content.
+	base := filepath.Join(s.rollbackDir(), keptPrefix+p.Token+"-"+config)
+	name := base
+	for n := 2; ; n++ {
+		old, err := os.ReadFile(name)
+		if err != nil || bytes.Equal(old, data) {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, n)
+	}
+	if err := atomicWriteFile(name, data, 0o600); err != nil {
+		log.Printf("openwrt-mcp: apply %s: %s changed after the apply and no copy of it could be saved: %v",
+			p.Token, config, err)
+		name = ""
+	}
+	s.mu.Lock()
+	if p.Changed == nil {
+		p.Changed = map[string]string{}
+	}
+	p.Changed[config] = name
+	s.mu.Unlock()
+	if err := s.savePending(); err != nil {
+		log.Printf("openwrt-mcp: apply %s: the record was not rewritten: %v", p.Token, err)
+	}
 }
 
 // restoreFiles puts the saved configs back and returns those it left alone.
@@ -337,7 +379,8 @@ func (s *Server) restoreFiles(p *pendingApply) ([]string, error) {
 		}
 		dirs[filepath.Dir(target)] = true
 		now := ""
-		if b, err := os.ReadFile(target); err == nil {
+		b, err := os.ReadFile(target)
+		if err == nil {
 			now = sum(b)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("restore of %s failed: %w", c, err)
@@ -347,6 +390,7 @@ func (s *Server) restoreFiles(p *pendingApply) ([]string, error) {
 			// Back already; what put it there may not have synced it.
 			err = syncPath(target)
 		case p.mayReplace(c, now):
+			s.keepChanged(p, c, b, now)
 			err = replaceFile(target, e)
 		default:
 			left = append(left, c)
@@ -371,13 +415,11 @@ func (s *Server) restore(ctx context.Context, p *pendingApply) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(left) == 0 {
-		s.mu.Lock()
-		p.Restored = true
-		s.mu.Unlock()
-		if err := s.savePending(); err != nil {
-			log.Printf("openwrt-mcp: apply %s: the restore was not recorded: %v", p.Token, err)
-		}
+	s.mu.Lock()
+	p.Restored = true
+	s.mu.Unlock()
+	if err := s.savePending(); err != nil {
+		log.Printf("openwrt-mcp: apply %s: the restore was not recorded: %v", p.Token, err)
 	}
 	return left, s.settle(ctx, p.Configs, left)
 }
@@ -408,7 +450,7 @@ func (s *Server) blocked() error {
 	var err error
 	for _, p := range s.pending {
 		switch p.State {
-		case stateConflict:
+		case stateConflict, stateReplaced:
 		case stateFailed:
 			return fmt.Errorf("the rollback of %s failed and the router takes no change until a person clears it: "+
 				"stop openwrt-mcp (/etc/init.d/openwrt-mcp stop), remove %s, start it; the saved copy is %s",
@@ -460,7 +502,7 @@ func (s *Server) dropRecord(token string) {
 func (s *Server) rollback(token, reason string) {
 	s.mu.Lock()
 	p := s.pending[token]
-	if p == nil || p.restoring || p.closing || p.State == stateFailed || p.State == stateConflict {
+	if p == nil || p.restoring || p.closing || p.State == stateFailed || p.State == stateConflict || p.State == stateReplaced {
 		s.mu.Unlock()
 		return
 	}
@@ -495,6 +537,9 @@ func (s *Server) rollback(token, reason string) {
 	case err == nil && len(left) > 0:
 		s.giveUp(p, stateConflict, left, nil)
 		return
+	case err == nil && len(p.Changed) > 0:
+		s.giveUp(p, stateReplaced, nil, nil)
+		return
 	case err == nil:
 		// The record goes from the flash while the apply still counts as pending, so that no other
 		// apply starts before it has.
@@ -525,8 +570,8 @@ func (s *Server) rollback(token, reason string) {
 		s.auditRollback(token, OutcomeError, fmt.Sprintf("ROLLBACK FAILED for %s (%s), trying again: %v", what, reason, err))
 		if n == 1 {
 			s.tellOwner(fmt.Sprintf("ROLLBACK FAILED: the change to %s was to be undone and was not. The router "+
-				"keeps trying, and takes no other change until it succeeds. Its log says why. Each try puts back "+
-				"a config that is still as the change left it; one you edit by hand is left as you made it.", what), "")
+				"keeps trying, and takes no other change until it succeeds. Its log says why. Once the files are "+
+				"back, one you edit by hand is left as you made it; until then a try replaces it and keeps a copy.", what), "")
 		}
 		return
 	}
@@ -537,7 +582,7 @@ func (s *Server) rollback(token, reason string) {
 	}
 }
 
-// giveUp ends the retries of a record. The saved copy is kept under a name nothing removes and the
+// giveUp ends the retries of a record, also one whose restore is done and has something to say. The saved copy is kept under a name nothing removes and the
 // record stays, so that status shows it and a restart says it again if the owner was not told.
 func (s *Server) giveUp(p *pendingApply, state string, left []string, cause error) {
 	kept := p.Snapshot
@@ -560,8 +605,24 @@ func (s *Server) giveUp(p *pendingApply, state string, left []string, cause erro
 	if cause != nil {
 		msg += " (" + cause.Error() + ")"
 	}
+	outcome := OutcomeError
+	if state == stateReplaced && !contains(mapValues(p.Changed), "") {
+		outcome = OutcomeOK
+	}
 	log.Printf("openwrt-mcp: %s", msg)
-	s.audit.Record(AuditEvent{Time: nowISO(), Client: "<system>", Tool: "uci_rollback", Outcome: OutcomeError, Summary: msg})
+	s.audit.Record(AuditEvent{Time: nowISO(), Client: "<system>", Tool: "uci_rollback", Outcome: outcome, Summary: msg})
+	// A line each, short enough to reach the log whole: the one above is cut at the log's bound.
+	for _, c := range p.Configs {
+		copied, ok := p.Changed[c]
+		if !ok {
+			continue
+		}
+		line := c + " changed after the apply and was replaced; copy: rollback/" + filepath.Base(copied)
+		if copied == "" {
+			line = c + " changed after the apply and was replaced; no copy of it could be saved"
+		}
+		s.audit.Record(AuditEvent{Time: nowISO(), Client: "<system>", Tool: "uci_rollback", Outcome: outcome, Summary: line})
+	}
 	s.tellOwner(s.lockedEndText(p), p.Token)
 }
 
@@ -571,25 +632,48 @@ func (s *Server) lockedEndText(p *pendingApply) string {
 	return s.endText(p)
 }
 
-// endText says how a record that was given up ended. Callers hold s.mu.
+// endText says how a record that is finished ended. Callers hold s.mu.
 func (s *Server) endText(p *pendingApply) string {
-	if p.State == stateConflict {
-		var back []string
-		for _, c := range p.Configs {
-			if !contains(p.Left, c) {
-				back = append(back, c)
+	if p.State == stateFailed {
+		return fmt.Sprintf("ROLLBACK FAILED for good: the change to %s could not be undone, its saved copy does "+
+			"not read. The router takes no other change. To clear it: stop openwrt-mcp (/etc/init.d/openwrt-mcp "+
+			"stop), remove %s, start it. The copy is %s.", strings.Join(p.Configs, ", "), s.pendingPath(), p.Snapshot)
+	}
+	var back, changed []string
+	for _, c := range p.Configs {
+		if !contains(p.Left, c) {
+			back = append(back, c)
+		}
+		if copied, ok := p.Changed[c]; ok {
+			if copied == "" {
+				changed = append(changed, c+" (no copy of it could be saved)")
+			} else {
+				changed = append(changed, c+" (copy "+filepath.Base(copied)+")")
 			}
 		}
-		restored := "nothing"
-		if len(back) > 0 {
-			restored = strings.Join(back, ", ")
-		}
-		return fmt.Sprintf("NOT RESTORED: %s changed after the apply, so the rollback left it as it is. "+
-			"Restored: %s. The saved copy is %s.", strings.Join(p.Left, ", "), restored, p.Snapshot)
 	}
-	return fmt.Sprintf("ROLLBACK FAILED for good: the change to %s could not be undone, its saved copy does "+
-		"not read. The router takes no other change. To clear it: stop openwrt-mcp (/etc/init.d/openwrt-mcp "+
-		"stop), remove %s, start it. The copy is %s.", strings.Join(p.Configs, ", "), s.pendingPath(), p.Snapshot)
+	restored := "nothing"
+	if len(back) > 0 {
+		restored = strings.Join(back, ", ")
+	}
+	replaced := ""
+	if len(changed) > 0 {
+		replaced = " Changed after the apply and replaced by the old configuration: " + strings.Join(changed, ", ") +
+			". Copies are in " + s.rollbackDir() + "."
+	}
+	if p.State == stateConflict {
+		return fmt.Sprintf("NOT RESTORED: %s changed after the files were put back, so the rollback left it as "+
+			"it is. Restored: %s.%s The saved copy is %s.", strings.Join(p.Left, ", "), restored, replaced, p.Snapshot)
+	}
+	return fmt.Sprintf("Rolled back %s: the router has its old configuration.%s", restored, replaced)
+}
+
+func mapValues(m map[string]string) []string {
+	var out []string
+	for _, v := range m {
+		out = append(out, v)
+	}
+	return out
 }
 
 // auditRollback writes a rollback's line. Every failed try of one apply after its first is folded.
@@ -711,7 +795,7 @@ func (s *Server) recoverPending() {
 	for _, p := range good {
 		p.reverting = true
 		s.pending[p.Token] = p
-		if p.State == stateFailed || p.State == stateConflict {
+		if p.State == stateFailed || p.State == stateConflict || p.State == stateReplaced {
 			ended = append(ended, p)
 		} else {
 			undo = append(undo, p.Token)

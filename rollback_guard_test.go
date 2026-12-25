@@ -178,12 +178,20 @@ func TestATimerThatFiresWhileAConfirmationIsRecordedUndoesNothing(t *testing.T) 
 	}
 }
 
-func TestAChangeMadeAfterTheApplyIsNotOverwritten(t *testing.T) {
+func TestAChangeMadeAfterTheRestoreIsNotOverwritten(t *testing.T) {
 	r := newRollbackRig(t)
 	s := r.server(t)
 	token := r.applyAndEdit(t, s)
 	stopTimers(s)
+	// The files go back and the reload fails; then somebody repairs by hand.
+	r.flag(t, "fail-ubus")
+	s.rollback(token, "timeout")
+	stopTimers(s)
+	if got := r.read(t); got != "original\n" {
+		t.Fatalf("the first restore: %q", got)
+	}
 	os.WriteFile(r.configPath, []byte("edited by hand\n"), 0o644)
+	os.Remove(filepath.Join(r.ctl, "fail-ubus"))
 	s.rollback(token, "timeout")
 	if got := r.read(t); got != "edited by hand\n" {
 		t.Fatalf("a later edit was overwritten: %q", got)
@@ -230,8 +238,13 @@ func TestOnlyTheFileSomebodyElseChangedIsLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopTimers(s)
-	os.WriteFile(filepath.Join(r.cfgDir, "firewall"), []byte("edited by hand\n"), 0o644)
 	recs := records(t, r.stateDir)
+	r.flag(t, "fail-ubus")
+	s.rollback(recs[0].Token, "timeout")
+	stopTimers(s)
+	os.WriteFile(filepath.Join(r.cfgDir, "firewall"), []byte("edited by hand\n"), 0o644)
+	os.Remove(filepath.Join(r.ctl, "fail-ubus"))
+	os.Remove(r.calls)
 	s.rollback(recs[0].Token, "timeout")
 	for name, want := range map[string]string{"network": "original network\n", "firewall": "edited by hand\n"} {
 		if b, _ := os.ReadFile(filepath.Join(r.cfgDir, name)); string(b) != want {
@@ -634,4 +647,138 @@ func TestAChangeBeingRolledBackCannotBeConfirmed(t *testing.T) {
 	}
 	release()
 	<-done
+}
+
+func noticeCount(s *Server) int {
+	s.noticeMu.Lock()
+	defer s.noticeMu.Unlock()
+	return len(s.notices)
+}
+
+// A change nobody confirmed is undone also when something else rewrote the config in the window; what
+// was there is copied aside and the owner is told once.
+func TestAServiceThatRewroteAConfigIsStillUndone(t *testing.T) {
+	for _, how := range []string{"the timer", "a restart"} {
+		t.Run(how, func(t *testing.T) {
+			r := newRollbackRig(t)
+			s := r.server(t)
+			token := r.applyAndEdit(t, s)
+			stopTimers(s)
+			os.WriteFile(r.configPath, []byte("rewritten by a service\n"), 0o644)
+			var synced []string
+			old := syncFile
+			syncFile = func(f *os.File) error { synced = append(synced, f.Name()); return old(f) }
+			if how == "the timer" {
+				s.rollback(token, "timeout")
+			} else {
+				s = r.server(t)
+			}
+			syncFile = old
+			if got := r.read(t); got != "original\n" {
+				t.Fatalf("the change nobody confirmed stands: %q", got)
+			}
+			kept := filepath.Join(r.stateDir, "rollback", "kept-"+token+"-network")
+			if b, _ := os.ReadFile(kept); string(b) != "rewritten by a service\n" {
+				t.Fatalf("the copy holds %q", b)
+			}
+			if st, err := os.Stat(kept); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("copy mode: %v %v", st, err)
+			}
+			if !strings.Contains(strings.Join(synced, "\n"), kept) {
+				t.Errorf("the copy was not synced: %v", synced)
+			}
+			if n := noticeText(s); noticeCount(s) != 1 || !strings.Contains(n, "Rolled back network") ||
+				!strings.Contains(n, "Changed after the apply") || !strings.Contains(n, filepath.Base(kept)) ||
+				!strings.Contains(n, filepath.Dir(kept)) {
+				t.Errorf("notices: %q", n)
+			}
+			if a := auditText(t, filepath.Join(r.stateDir, "audit.jsonl")); !strings.Contains(a, "copy: rollback/kept-"+token+"-network\"") {
+				t.Errorf("audit:\n%s", a)
+			}
+			b, _ := json.Marshal(rollbackStatus(r.stateDir))
+			if got := string(b); !strings.Contains(got, `"state":"replaced"`) ||
+				!strings.Contains(got, `"changed":{"network":"`+kept+`"}`) {
+				t.Errorf("status: %s", got)
+			}
+			s2 := r.server(t)
+			if n := noticeText(s2); !strings.Contains(n, filepath.Base(kept)) {
+				t.Errorf("after a restart the owner is not told: %q", n)
+			}
+			if _, err := os.Stat(kept); err != nil {
+				t.Errorf("a restart removed the copy: %v", err)
+			}
+			if _, _, err := s2.uciApply(context.Background(), oneChange); err != nil {
+				t.Errorf("it holds the next apply: %v", err)
+			}
+			stopTimers(s2)
+		})
+	}
+}
+
+// A cut can leave a config empty or gone: the first restore brings it back.
+func TestAnEmptiedOrMissingConfigIsRestored(t *testing.T) {
+	for name, spoil := range map[string]func(string) error{
+		"empty":   func(f string) error { return os.WriteFile(f, nil, 0o644) },
+		"missing": os.Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRollbackRig(t)
+			s := r.server(t)
+			r.applyAndEdit(t, s)
+			stopTimers(s)
+			if err := spoil(r.configPath); err != nil {
+				t.Fatal(err)
+			}
+			r.server(t)
+			if got := r.read(t); got != "original\n" {
+				t.Fatalf("config = %q", got)
+			}
+			if es, _ := filepath.Glob(filepath.Join(r.stateDir, "rollback", "kept-*")); len(es) != 0 {
+				t.Errorf("a copy of nothing: %v", es)
+			}
+		})
+	}
+}
+
+func TestACopyThatCannotBeSavedDoesNotStopTheRestore(t *testing.T) {
+	r := newRollbackRig(t)
+	s := r.server(t)
+	token := r.applyAndEdit(t, s)
+	stopTimers(s)
+	os.WriteFile(r.configPath, []byte("rewritten by a service\n"), 0o644)
+	old := syncFile
+	syncFile = func(f *os.File) error {
+		if strings.Contains(f.Name(), "kept-"+token+"-") {
+			return fmt.Errorf("no space left on device")
+		}
+		return old(f)
+	}
+	s.rollback(token, "timeout")
+	syncFile = old
+	stopTimers(s)
+	if got := r.read(t); got != "original\n" {
+		t.Fatalf("config = %q", got)
+	}
+	if n := noticeText(s); !strings.Contains(n, "no copy of it could be saved") {
+		t.Errorf("notices: %q", n)
+	}
+	if a := auditText(t, filepath.Join(r.stateDir, "audit.jsonl")); !strings.Contains(a, "no copy of it could be saved") {
+		t.Errorf("audit:\n%s", a)
+	}
+}
+
+func TestACopyIsNeverWrittenOverAnEarlierOne(t *testing.T) {
+	r := newRollbackRig(t)
+	s := r.server(t)
+	token := r.applyAndEdit(t, s)
+	stopTimers(s)
+	first := filepath.Join(r.stateDir, "rollback", "kept-"+token+"-network")
+	os.WriteFile(first, []byte("an earlier copy\n"), 0o600)
+	os.WriteFile(r.configPath, []byte("rewritten again\n"), 0o644)
+	s.rollback(token, "timeout")
+	for f, want := range map[string]string{first: "an earlier copy\n", first + "-2": "rewritten again\n"} {
+		if b, _ := os.ReadFile(f); string(b) != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(f), b, want)
+		}
+	}
 }

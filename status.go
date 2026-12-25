@@ -96,10 +96,12 @@ func capabilities() map[string]bool {
 
 // rollbackReport is one record of pending.json, without its token: that confirms an apply.
 type rollbackReport struct {
-	State   string   `json:"state"` // intent, armed, reverting, failed, conflict or unreadable
+	State   string   `json:"state"` // intent, armed, reverting, failed, conflict, replaced or unreadable
 	Configs []string `json:"configs,omitempty"`
 	Left    []string `json:"left,omitempty"` // conflict: the configs not restored
-	Copy    string   `json:"copy,omitempty"` // where the saved configs are
+	// Changed is the configs replaced though changed after the apply, each with its copy, if saved.
+	Changed map[string]string `json:"changed,omitempty"`
+	Copy    string            `json:"copy,omitempty"` // where the saved configs are
 }
 
 func rollbackStatus(statePath string) []rollbackReport {
@@ -110,7 +112,7 @@ func rollbackStatus(statePath string) []rollbackReport {
 		if state == "" {
 			state = stateArmed // a record 0.5.0 wrote
 		}
-		out = append(out, rollbackReport{State: state, Configs: p.Configs, Left: p.Left, Copy: p.Snapshot})
+		out = append(out, rollbackReport{State: state, Configs: p.Configs, Left: p.Left, Changed: p.Changed, Copy: p.Snapshot})
 	}
 	aside, _ := filepath.Glob(path.Join(statePath, "pending.json.unreadable-*"))
 	if broken {
@@ -393,6 +395,14 @@ func writeStatusText(w io.Writer, r statusReport) error {
 		line := "  rollback " + rb.State + ": " + strings.Join(rb.Configs, ", ")
 		if len(rb.Left) > 0 {
 			line += " (not restored: " + strings.Join(rb.Left, ", ") + ")"
+		}
+		for _, c := range rb.Configs {
+			if copied, ok := rb.Changed[c]; ok {
+				if copied == "" {
+					copied = "no copy saved"
+				}
+				line += " (replaced " + c + ", changed after the apply: " + copied + ")"
+			}
 		}
 		fmt.Fprintf(w, "%s, %s\n", line, rb.Copy)
 	}

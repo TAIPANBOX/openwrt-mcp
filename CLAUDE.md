@@ -155,9 +155,11 @@ before the 2026-10-17 security wave, so the numbering starts here.
     left, follows the reload; a start rolls back every unfinished record before it reads the config,
     and drops what was staged; an apply that cannot record does nothing; one lock covers an apply from
     the busy check to the armed record, the approval path's included, and is only ever tried, so a
-    confirmation and the timer never wait on it. A restore replaces a file whole, by rename, only while
-    it holds what the apply left or what the copy holds: one changed since is left, said, and ends the
-    retries. The record goes only after a restore succeeded, or a copy that is gone; a failed one is
+    confirmation and the timer never wait on it. A restore replaces a file whole, by rename. Until one
+    restore of the files has succeeded it puts back every config, whatever it holds, and first copies
+    aside (`rollback/kept-<token>-<config>`, 0600) a content that is neither the old one nor what the
+    apply left; a copy that cannot be saved is said and does not stop it. After that a try leaves a
+    config changed since, says so and ends the retries. The record goes only after a restore succeeded, or a copy that is gone; a failed one is
     retried and cannot be confirmed; a copy that does not read is given up after five tries and holds
     every apply until a person clears it; a confirmation that cannot be recorded stays armed; a record
     that does not read is kept and said; `uci_apply` neither sets nor removes `bot_api`, `bot_api_ca`

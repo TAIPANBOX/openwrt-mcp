@@ -4,7 +4,9 @@
 # so a cut at any moment ends rolled back; one lock covers the whole apply and the approval path; a
 # failed batch takes back all of its own staged changes; the record of a rollback goes only once the
 # restore worked, a failed one is repeated and said; the owner's chat says the change is on a timer;
-# the Bot API's address and CA are the operator's to set, https only and always verified.
+# the Bot API's address and CA are the operator's to set, https only and always verified; the first
+# restore puts every config back whatever it holds, keeping a copy of what somebody else wrote, and
+# only after it does a later edit stay.
 #
 # Each scenario is bound to a test below it, and scripts/gate-scenarios-bound.sh checks the binding
 # both ways and runs the tests.
@@ -63,11 +65,23 @@ Feature: a change nobody vouched for is undone, whatever goes wrong
     Then the listener dials that address, and the certificate is checked against that CA and name only
     And anything but plain https, or a CA file with no certificate, stops the config, and no client sets either option
 
-  # bound to: TestAChangeMadeAfterTheApplyIsNotOverwritten, TestOnlyTheFileSomebodyElseChangedIsLeft, TestAnInterruptedApplyIsRestoredOnceWhateverItHolds
-  Scenario: a change made after the apply
+  # bound to: TestAServiceThatRewroteAConfigIsStillUndone, TestAnEmptiedOrMissingConfigIsRestored
+  Scenario: a config rewritten, emptied or removed in the window
     Given an applied change nobody confirmed
-    When a config was changed by somebody else after the apply
-    Then the restore leaves it, restores the others, stops and says which were not restored
+    When the config no longer holds what the apply left and the rollback runs
+    Then the old configuration is put back all the same
+
+  # bound to: TestAServiceThatRewroteAConfigIsStillUndone, TestACopyIsNeverWrittenOverAnEarlierOne, TestACopyThatCannotBeSavedDoesNotStopTheRestore
+  Scenario: what the restore replaces is kept
+    Given a config changed by somebody else after the apply
+    When the rollback replaces it
+    Then a copy is saved first and named to the owner, and a copy that cannot be saved is said
+
+  # bound to: TestAChangeMadeAfterTheRestoreIsNotOverwritten, TestOnlyTheFileSomebodyElseChangedIsLeft, TestAnInterruptedApplyIsRestoredOnceWhateverItHolds
+  Scenario: an edit made after the files were put back
+    Given a rollback whose files are back and that is still being tried
+    When somebody changes a config
+    Then the next try leaves it, stops and says which were not restored
 
   # bound to: TestASavedCopyThatDoesNotReadIsGivenUp, TestASavedCopyThatIsGoneStillDropsWhatWasStaged
   Scenario: a saved copy that does not read, or is gone
