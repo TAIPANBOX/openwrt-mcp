@@ -5,6 +5,10 @@ config server
 	option listen '127.0.0.1:8730'
 	option audit '/etc/openwrt-mcp/audit.jsonl'
 	option audit_max_mb '16'
+	# The router's own bot speaks to api.telegram.org. To send it through a relay of your own
+	# instead (docs/security.md, "Another Bot API"), https only, and restart:
+	#	option bot_api    'https://10.0.0.1:8793'
+	#	option bot_api_ca '/etc/openwrt-mcp/bot-api-ca.pem'
 
 # No policies by default: every gated tool is denied until you grant it.
 # ubus_list is the one exception -- introspection is always permitted, so an agent

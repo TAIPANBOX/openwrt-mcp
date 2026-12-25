@@ -42,7 +42,7 @@ check_ip_sockets_are_the_listeners() {
 	got=$(cd "$ROOT" && grep -nE '"(tcp|tcp4|tcp6|udp|udp4|udp6|ip|ip4|ip6)(:[^"]*)?"|DialTCP|DialUDP|DialIP|ListenPacket|ListenTCP|ListenUDP|http\.(Get|Post|Head)\(|DefaultTransport|DefaultClient' $(src) |
 		sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')
 	want='frontend.go: ln, err := net.Listen("tcp", listen)
-relay.go: return d.DialContext(ctx, "tcp", telegramAddr)
+relay.go: return d.DialContext(ctx, "tcp", addr)
 status.go: c, err := net.DialTimeout("tcp", listen, 2*time.Second)'
 	[ "$got" = "$want" ] || { fail check_ip_sockets_are_the_listeners "the IP sockets are not the three of the listener and the status probe:
 $got"; return 1; }
@@ -60,18 +60,24 @@ $got"; return 1; }
 	echo "ok   check_ip_sockets_are_the_listeners"
 }
 
-# The bot speaks to api.telegram.org and nothing else, over TLS checked against the roots, with no
-# proxy and nothing that skips the check.
+# The bot speaks to api.telegram.org, or to the one https address the router's config names, over
+# TLS that always checks the certificate, with no proxy and nothing that skips the check.
 check_bot_speaks_to_telegram_only() {
-	need "$ROOT/telegram.go"
+	need "$ROOT/telegram.go"; need "$ROOT/config.go"
 	grep -qE '^[[:space:]]*telegramHost[[:space:]]*=[[:space:]]*"api\.telegram\.org"' "$ROOT/telegram.go" &&
 		grep -qE '^[[:space:]]*telegramAddr[[:space:]]*=[[:space:]]*telegramHost \+ ":443"' "$ROOT/telegram.go" ||
-		{ fail check_bot_speaks_to_telegram_only "the bot's host is not api.telegram.org:443"; return 1; }
-	grep -q '"https://"+telegramHost+"/bot"' "$ROOT/telegram.go" ||
-		{ fail check_bot_speaks_to_telegram_only "the bot's URL is not built from telegramHost"; return 1; }
+		{ fail check_bot_speaks_to_telegram_only "the bot's default host is not api.telegram.org:443"; return 1; }
+	body telegram.go 'func defaultBotAPI(' | grep -q 'Name: telegramHost, Authority: telegramHost, Addr: telegramAddr' ||
+		{ fail check_bot_speaks_to_telegram_only "the default Bot API is not api.telegram.org"; return 1; }
+	body telegram.go 'func parseBotAPI(' | grep -q 'u.Scheme != "https"' ||
+		{ fail check_bot_speaks_to_telegram_only "another scheme than https is taken for bot_api"; return 1; }
+	grep -q '"https://"+c.api.Authority+"/bot"' "$ROOT/telegram.go" ||
+		{ fail check_bot_speaks_to_telegram_only "the bot's URL is not https to the configured authority"; return 1; }
+	grep -q 'telegramTLS(api.Name, roots)' "$ROOT/telegram.go" ||
+		{ fail check_bot_speaks_to_telegram_only "the transport does not check the Bot API's own name"; return 1; }
 	t=$(body telegram.go 'func telegramTLS(')
-	echo "$t" | grep -q 'ServerName: telegramHost' && echo "$t" | grep -q 'MinVersion: tls.VersionTLS12' ||
-		{ fail check_bot_speaks_to_telegram_only "the bot's TLS does not check api.telegram.org's name, or allows less than TLS 1.2"; return 1; }
+	echo "$t" | grep -q 'ServerName: host' && echo "$t" | grep -q 'MinVersion: tls.VersionTLS12' ||
+		{ fail check_bot_speaks_to_telegram_only "the bot's TLS does not check the server's name, or allows less than TLS 1.2"; return 1; }
 	if (cd "$ROOT" && grep -nE 'InsecureSkipVerify|VerifyPeerCertificate|VerifyConnection' $(src)) >/dev/null; then
 		fail check_bot_speaks_to_telegram_only "something skips or replaces the certificate check"; return 1
 	fi
@@ -107,7 +113,7 @@ check_pipe_serves_the_helper_only() {
 	body relay.go 'func (r *telegramRelay) handle(' |
 		awk '/uid != r.allowUID/ {u=NR} /r.dial\(/ {d=NR} END {exit !(u && d && u < d)}' ||
 		{ fail check_pipe_serves_the_helper_only "the pipe does not compare its peer's uid before it dials"; return 1; }
-	grep -q 'newTelegramRelay(0)' "$ROOT/relay.go" ||
+	grep -q 'r := newTelegramRelay(0)$' "$ROOT/relay.go" ||
 		{ fail check_pipe_serves_the_helper_only "the pipe serves another uid than root's"; return 1; }
 	serve=$(awk '/case "serve":/ {on=1; next} on && /case "/ {exit} on' "$ROOT/main.go")
 	helper=$(awk '/case "helper":/ {on=1; next} on && /case "/ {exit} on' "$ROOT/main.go")

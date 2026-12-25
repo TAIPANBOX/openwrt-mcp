@@ -146,7 +146,9 @@ type Config struct {
 	Listen     string
 	AuditPath  string
 	AuditMaxMB int
-	Policies   []*Policy
+	// BotAPI is the Bot API the router's own bot speaks to; nil: api.telegram.org.
+	BotAPI   *botAPI
+	Policies []*Policy
 	// Approvals is each client's approval section, by client name (approval.go).
 	Approvals map[string]*Approval
 }
@@ -193,6 +195,22 @@ func LoadConfig(configPath string) (*Config, error) {
 			}
 			if v, err := strconv.Atoi(s.Options["audit_max_mb"]); err == nil && v > 0 {
 				c.AuditMaxMB = v
+			}
+			api, ca := strings.TrimSpace(s.Options["bot_api"]), strings.TrimSpace(s.Options["bot_api_ca"])
+			if ca != "" && api == "" {
+				return nil, fmt.Errorf("server: 'bot_api_ca' is set and 'bot_api' is not")
+			}
+			if api != "" {
+				a, err := parseBotAPI(api)
+				if err != nil {
+					return nil, fmt.Errorf("server: %w", err)
+				}
+				if ca != "" {
+					if a.CA, err = readBotCA(ca); err != nil {
+						return nil, fmt.Errorf("server: %w", err)
+					}
+				}
+				c.BotAPI = &a
 			}
 		case "policy":
 			p, err := policyFromSection(s)
@@ -814,4 +832,12 @@ func (ts *TokenStore) save() error {
 		return err
 	}
 	return os.Rename(tmp, ts.path)
+}
+
+// botAPI is the server the router's own bot speaks to.
+func (c *Config) botAPI() botAPI {
+	if c.BotAPI != nil {
+		return *c.BotAPI
+	}
+	return defaultBotAPI()
 }

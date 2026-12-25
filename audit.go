@@ -216,12 +216,32 @@ type Auditor struct {
 
 	runs map[string]*foldRun
 	mono func() time.Duration
+	// early holds the events recorded while the log has no name yet.
+	early []AuditEvent
 }
 
 func NewAuditor(p string, maxMB int) *Auditor {
 	epoch := time.Now()
 	return &Auditor{path: p, maxMB: maxMB, runs: map[string]*foldRun{},
 		mono: func() time.Duration { return time.Since(epoch) }}
+}
+
+// configure names the log and writes what was recorded before it had a name.
+func (a *Auditor) configure(p string, maxMB int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.path, a.maxMB = p, maxMB
+	early := a.early
+	a.early = nil
+	for _, e := range early {
+		a.writeLocked(e)
+	}
+}
+
+func (a *Auditor) setClock(mono func() time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.mono = mono
 }
 
 // Record never returns an error and never blocks the request path on failure:
@@ -302,6 +322,10 @@ func (a *Auditor) closeRunLocked(key string, r *foldRun) {
 }
 
 func (a *Auditor) writeLocked(e AuditEvent) {
+	if a.path == "" {
+		a.early = append(a.early, e)
+		return
+	}
 	if e.Args != nil {
 		e.Args = redact(e.Args)
 	}

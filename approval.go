@@ -209,7 +209,8 @@ const (
 	statusWithdrawn = "withdrawn"
 )
 
-// heldAction is one record. Nothing in it changes after it is made but Status, Decided and Result.
+// heldAction is one record. Nothing in it changes after it is made but Status, Decided, Result and
+// ConfirmBy.
 type heldAction struct {
 	ID        string
 	Client    string
@@ -232,6 +233,8 @@ type heldAction struct {
 	Status  string
 	Decided time.Time
 	Result  string
+	// ConfirmBy is when an applied uci_apply is undone unless confirmed; zero for anything else.
+	ConfirmBy time.Time
 }
 
 // hashed is what the hash covers, in a fixed order.
@@ -414,17 +417,22 @@ func (s *Server) hold(client, tool string, input any, scopes, argv []string, cl 
 // router's own bot bound (viaBot), the card is in the router's chat and nobody tells the agent the
 // outcome, so the agent sends the owner to that card and reads the outcome with action_status.
 func heldText(h *heldAction, viaBot bool) string {
+	timer := ""
+	if h.Tool == "uci_apply" {
+		timer = fmt.Sprintf(" Once approved it runs under a %d s rollback: verify the router, then call uci_confirm "+
+			"with the token in the outcome, or it is undone.", approveRollback)
+	}
 	if viaBot {
 		return fmt.Sprintf("HELD %s until %s\nThis change waits for the owner's approval. The router has sent them a "+
 			"card for it in the router's own Telegram chat: they tap Approve on it and send their PIN and the code "+
 			"from their authenticator app. /unlock does not approve it. Nothing was applied. Do not retry it or ask "+
-			"the owner for a PIN or a code; nobody tells you the outcome, so read it with action_status.\n%s",
-			h.ID, h.Expires.UTC().Format(time.RFC3339), strings.Join(h.Headlines, "\n"))
+			"the owner for a PIN or a code; nobody tells you the outcome, so read it with action_status.%s\n%s",
+			h.ID, h.Expires.UTC().Format(time.RFC3339), timer, strings.Join(h.Headlines, "\n"))
 	}
 	return fmt.Sprintf("HELD %s until %s\nThis change waits for the owner's approval, which they give in the "+
 		"chat with their PIN and a code. Nothing was applied. Do not retry it or ask the owner for a PIN or a code; "+
-		"you will be told the outcome, or read it with action_status.\n%s",
-		h.ID, h.Expires.UTC().Format(time.RFC3339), strings.Join(h.Headlines, "\n"))
+		"you will be told the outcome, or read it with action_status.%s\n%s",
+		h.ID, h.Expires.UTC().Format(time.RFC3339), timer, strings.Join(h.Headlines, "\n"))
 }
 
 // actionView is a record as a client reads it. The agent's own view carries no card and no hash:
@@ -442,6 +450,8 @@ type actionView struct {
 	Expires  string `json:"expires"`
 	Decided  string `json:"decided,omitempty"`
 	Result   string `json:"result,omitempty"`
+	// ConfirmBy is when an applied uci_apply is undone unless uci_confirm is called.
+	ConfirmBy string `json:"confirm_by,omitempty"`
 }
 
 func viewOf(h *heldAction, owner bool) actionView {
@@ -449,6 +459,9 @@ func viewOf(h *heldAction, owner bool) actionView {
 		Created: h.Created.UTC().Format(time.RFC3339), Expires: h.Expires.UTC().Format(time.RFC3339), Result: h.Result}
 	if !h.Decided.IsZero() {
 		v.Decided = h.Decided.UTC().Format(time.RFC3339)
+	}
+	if !h.ConfirmBy.IsZero() {
+		v.ConfirmBy = h.ConfirmBy.UTC().Format(time.RFC3339)
 	}
 	if owner {
 		v.Client, v.Hash, v.Ref, v.Card = h.Client, h.Hash, h.Hash[:8], h.Card
@@ -746,12 +759,20 @@ func (s *Server) approveHeld(ctx context.Context, by approverRef, id, hash strin
 		return back(&refusedError{"refused: the router's configuration has changed since " + h.ID +
 			" was checked, so it is not the change you were shown; reject it, and let it be proposed again"})
 	}
-	s.mu.Lock()
-	busy := len(s.pending) > 0
-	s.mu.Unlock()
+	// An approved uci_apply holds the same lock as any apply, from here to its armed record, so no
+	// other apply gets between these checks and its own staging; it is tried, never waited on, and
+	// before any factor is looked at.
+	if h.Tool == "uci_apply" {
+		if !s.applyMu.TryLock() {
+			return back(&refusedError{"refused: another change is being applied; approve " + h.ID + " again after it"})
+		}
+		defer s.applyMu.Unlock()
+	}
+	blocked := s.blocked()
+	busy := blocked != nil
 	if busy {
 		return back(&refusedError{"refused: another change waits for confirmation; once it is confirmed or rolled " +
-			"back, approve " + h.ID + " again"})
+			"back, approve " + h.ID + " again (" + blocked.Error() + ")"})
 	}
 	if h.Tool == "uci_apply" {
 		if out, err := run(ctx, defaultCmdTimeout, "uci", "changes"); err == nil && strings.TrimSpace(out) != "" {
@@ -783,9 +804,9 @@ func (s *Server) approveHeld(ctx context.Context, by approverRef, id, hash strin
 		return back(err)
 	}
 
-	result, summary, runErr := s.runHeld(ctx, h)
+	result, summary, confirmBy, runErr := s.runHeld(ctx, h)
 	st.mu.Lock()
-	h.Decided = time.Now()
+	h.Decided, h.ConfirmBy = time.Now(), confirmBy
 	if runErr != nil {
 		h.Status, h.Result = statusFailed, runErr.Error()
 		if result != "" {
@@ -808,18 +829,20 @@ func (s *Server) approveHeld(ctx context.Context, by approverRef, id, hash strin
 	return "Applied " + h.ID + ".\n" + result, "approved " + h.ID + " of " + h.Client, nil
 }
 
-// runHeld runs a record's stored input through its tool's own function.
-func (s *Server) runHeld(ctx context.Context, h *heldAction) (string, string, error) {
+// runHeld runs a record's stored input through its tool's own function. For a uci_apply the caller
+// holds s.applyMu, and the time returned is when the change is undone unless confirmed.
+func (s *Server) runHeld(ctx context.Context, h *heldAction) (string, string, time.Time, error) {
+	var none time.Time
 	switch h.Tool {
 	case "uci_apply":
 		var in uciApplyIn
 		if err := json.Unmarshal(h.Input, &in); err != nil {
-			return "", "", err
+			return "", "", none, err
 		}
 		in.Timeout = approveRollback
 		// Checked again as the last step before anything is staged: the approval's own checks and
 		// the slow PIN check ran with nothing held, and an edit in that time is not what was shown.
-		return s.applyUCI(ctx, in, h.Client, func() error {
+		return s.applyUCILocked(ctx, in, h.Client, func() error {
 			if now := fingerprint(h.Configs); now != h.Fingerprint {
 				return &refusedError{"refused: the router's configuration changed since " + h.ID +
 					" was checked, while it was being approved; nothing was applied"}
@@ -829,11 +852,12 @@ func (s *Server) runHeld(ctx context.Context, h *heldAction) (string, string, er
 	case "ubus_call":
 		var in ubusCallIn
 		if err := json.Unmarshal(h.Input, &in); err != nil {
-			return "", "", err
+			return "", "", none, err
 		}
-		return ubusCall(ctx, in)
+		out, summary, err := ubusCall(ctx, in)
+		return out, summary, none, err
 	}
-	return "", "", fmt.Errorf("%s cannot be run after an approval", h.Tool)
+	return "", "", none, fmt.Errorf("%s cannot be run after an approval", h.Tool)
 }
 
 // classifyCall is the gate's question for a client with an approval section: refused, held, or

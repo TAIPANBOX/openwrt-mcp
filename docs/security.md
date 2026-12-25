@@ -27,7 +27,7 @@ is adapted from [Haven](https://github.com/GlassOnTin/Haven)'s MCP backbone.
 | **Authorisation** | Standing policies in `/etc/config/openwrt-mcp`. Deny by default. A policy grants a client a tool list, scope globs, a calls-a-minute ceiling and an expiry, and it can only ever *add* permission. |
 | **Refusals are actionable** | A denial names the uncovered scope and prints the `openwrt-mcp allow ...` line that would grant it. |
 | **Grant management is CLI-only** | `pair`, `allow` and `unpair` are not MCP tools, so there is no tool for a policy to cover and no self-escalation path through the policy system. The GL.iNet status page is read-only for the same reason. |
-| **Rollback** | `uci_apply` reverts unless confirmed, including across a daemon restart or a reboot: the snapshot lives in `/etc/openwrt-mcp/rollback` (0700), not in RAM-backed `/tmp`. |
+| **Rollback** | `uci_apply` reverts unless confirmed, including across a daemon restart or a reboot: the snapshot lives in `/etc/openwrt-mcp/rollback` (0700), not in RAM-backed `/tmp`, and the record of the apply is on flash before the first `uci commit`. A rollback puts back every config, whatever it holds by then; what it replaces that the apply did not leave is kept as `rollback/kept-*` (0600, with the secrets the config has, removed by hand). See [tools.md](tools.md#uci_apply-changes-with-an-armed-rollback). |
 | **No code execution through `uci_apply`** | `uci_apply` refuses, before staging anything, any change that would make the router run a program or load configuration that can: a firewall include, dnsmasq's `dhcpscript`, uhttpd's interpreters, openvpn's scripts and the like. For every client, always, with no switch. See [tools.md](tools.md#uci_apply-never-makes-the-router-run-code). |
 | **Package installs** | `apk_add` installs packages by name from the official OpenWrt feeds on `downloads.openwrt.org` and from nowhere else: never a link, a local file, a custom feed or a mirror, and never with signature checks off. Nothing grants it by default. See [tools.md](tools.md#apk_add-installs-from-the-official-openwrt-feeds-only). |
 | **exec arguments** | `exec` runs a program only with an argument form its policy names. A program granted with no form runs with no arguments. See [tools.md](tools.md#exec-runs-only-the-argument-forms-its-grant-names). |
@@ -372,13 +372,40 @@ anything is looked up, and binding revokes the tokens of the clients named as ap
 The helper still opens no IP socket. The listener serves a pipe on
 `/var/run/openwrt-mcp-relay/telegram.sock` (its own directory, 0700), serves only root, dials
 `api.telegram.org:443` itself and copies bytes both ways; the helper checks the pipe is the listener's,
-runs TLS for `api.telegram.org` over it against the system's roots, TLS 1.2 at least, with no proxy. A
+runs TLS for `api.telegram.org` over it against the system's roots, TLS 1.2 at least, with no proxy.
+(A router may name another Bot API, below.) A
 listener that alters what it carries breaks the connection, and one that answers in Telegram's place
 fails the certificate. The token lives in `/etc/openwrt-mcp/owner-bot/token` (0600) and in no error or
 log line; a failure of the bot is told by one word of a fixed set (`token_rejected`, `tls`, `pipe`,
 `network` and the rest), never by an error's text. Approving needs the internet and Telegram, as it did before. A router with no bot bound
 keeps the owner's client, and its approval then passes the listener
 ([privilege-split.md](privilege-split.md#what-this-holds-and-what-it-does-not)).
+
+### Another Bot API
+
+A router with no way to `api.telegram.org` may name a relay of the operator's own in `config server`:
+
+```
+config server
+	option bot_api 'https://10.0.0.1:8793'
+	option bot_api_ca '/etc/openwrt-mcp/bot-api-ca.pem'
+```
+
+`bot_api` is `https://host` or `https://host:port` and nothing else; `bot_api_ca` is an absolute path to
+a PEM file that replaces the system's roots, so only that CA is trusted. Without `bot_api` the bot
+speaks to `api.telegram.org` against the system's roots, as before. TLS is always checked against the
+name in the address. The CA file belongs to root and nobody else can write to it. A bad address or CA
+file stops the configuration from loading: the daemon does not start, and one that runs keeps the
+previous configuration. A change of either option is picked up as the config file changes; a change of
+the CA file alone needs a restart. The operator sets both by hand: `uci_apply` refuses to set them, to
+remove them, or to remove or retype the `server` section.
+
+**What the relay sees.** TLS ends at the relay, so it reads everything the bot sends and receives: the
+cards, the taps, the owner's PIN and code messages, the chat and message ids, and the token or the
+alias that stands for it. Trust it as you would trust Telegram with a card, and more, since the factor
+passes it too. The listener still sees only TLS records. A relay that rewrites the Bot API's paths
+must pass `getMe`, `getUpdates` (messages and callback queries), `sendMessage`, `editMessageText`,
+`deleteMessage` and `answerCallbackQuery`.
 
 ### How far the rules reach
 

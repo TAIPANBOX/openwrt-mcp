@@ -7,6 +7,12 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# A new commit on a pull request cancels the run of the one before it. A run on main is never
+# cancelled and never queued behind another: each has a group of its own.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -26,9 +32,6 @@ jobs:
           -v "$PWD/testdata/tools-list.json:/tools.json:ro"
           ghcr.io/taipanbox/tokenfuse:v1.27.0@sha256:9ada89b47a163a5e4fc1a7534302f910abc932dd63cc4fa1499fe3f9df0057a0
           mcp-scan /tools.json --fail-on high
-      # Held-action approval is where a wrong answer is silent, so each way of breaking it is
-      # planted and the test named for it must go red (scripts/mutate-held.py lists them).
-      - run: python3 scripts/mutate-held.py
       # The WireGuard private key never reaches a command line, and the gate's own teeth
       # prove the gate would notice if it did.
       - run: ./scripts/gate-wg-key-off-argv.sh && ./scripts/gate-wg-key-off-argv-teeth.sh
@@ -45,15 +48,23 @@ jobs:
       - run: ./scripts/gate-seccomp-native.sh && ./scripts/gate-seccomp-native-teeth.sh
       # The split: the listener as its own account with no capability, the helper with no network
       # listener and a socket for the listener's uid only, and the proof the gate notices each lost.
-      # The mutants break the split's code and require the test named for each to go red.
       - run: ./scripts/gate-split.sh && ./scripts/gate-split-teeth.sh
-      - run: python3 scripts/mutate-split.py
       # The owner's approval past the listener (invariant 13): the only IP sockets are the
       # listener's and the status probe's, the bot speaks to api.telegram.org over checked TLS, the
       # approver's MCP tools are refused once the router's bot is bound, and a factor is deleted
-      # before it is read; the mutants break each and require the test named for it to go red.
+      # before it is read.
       - run: ./scripts/gate-ownbot.sh && ./scripts/gate-ownbot-teeth.sh
-      - run: python3 scripts/mutate-ownbot.py
+      # Every mutant script has its place in the matrix below, once.
+      - run: ./scripts/gate-mutants-in-ci.sh && ./scripts/gate-mutants-in-ci-teeth.sh
+
+  # The package, built and checked in a job of its own.
+  ipk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       # The package is only useful if it builds for the router, so build it here
       # rather than finding out at install time on someone's only router.
@@ -81,6 +92,32 @@ jobs:
         with:
           name: openwrt-mcp-ipk
           path: openwrt-mcp_*.ipk
+
+  # The mutants: each way of breaking a rule whose failure is silent is planted in a copy of the tree
+  # and the test named for it must go red. A job each, since together they are most of CI's time.
+  #   mutate-held      held-action approval
+  #   mutate-split     the listener holds no root
+  #   mutate-ownbot    the owner's approval past the listener
+  # The two longest run in two halves.
+  #   mutate-rollback  the rollback of uci_apply under a cut, a full disk, two applies and a restore that fails
+  mutants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {script: mutate-held, part: 1/2}
+          - {script: mutate-held, part: 2/2}
+          - {script: mutate-ownbot, part: 1/2}
+          - {script: mutate-ownbot, part: 2/2}
+          - {script: mutate-rollback}
+          - {script: mutate-split}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: python3 scripts/${{ matrix.script }}.py ${{ matrix.part && format('--part {0}', matrix.part) || '' }}
 
   # A router is arm64, and the seccomp filter has a table and an audit architecture per architecture.
   # The test job above runs amd64's on an amd64 kernel and only compiles arm64's; this job runs arm64's

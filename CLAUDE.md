@@ -121,7 +121,10 @@ before the 2026-10-17 security wave, so the numbering starts here.
 13. **Once the router's own bot is bound, the owner's card and factor never pass the listener.** The
     helper sends the record's own card to the bound chat and reads the owner's tap and factor itself,
     over TLS to `api.telegram.org` that ends in the helper and runs over the listener's pipe; the pipe
-    serves root only, dials that one address and copies bytes it has no key for; the binary's only IP
+    serves root only, dials that one address and copies bytes it has no key for. The config's `bot_api`
+    (with `bot_api_ca`, which then is the only CA trusted) names another server instead, which then
+    reads what the bot sends and receives: https only, the certificate and name always checked, a bad
+    value stops the config, and no `uci_apply` sets either option; the binary's only IP
     sockets are the listener's two and the status probe's. A tap counts only from the bound private
     chat, on the message the helper sent for a record still held. The factor follows Approve within the
     same 180 seconds, in one message or as the PIN and then the code, the code whole or in the two
@@ -146,10 +149,28 @@ before the 2026-10-17 security wave, so the numbering starts here.
     by the test named beside it; fuzz: `FuzzTelegramUpdates`; on a router: `scripts/e2e-vlab.sh`,
     `TestOwnBotVlab`, needs a vlab)
 
+14. **A change `uci_apply` makes is undone unless someone vouched for it, whatever goes wrong.** The
+    record (state `intent`, snapshot, configs and their hashes, deadline) is synced to flash before the
+    first `uci commit`, the snapshot before the record; `armed`, with the hashes of what the change
+    left, follows the reload; a start rolls back every unfinished record before it reads the config,
+    and drops what was staged; an apply that cannot record does nothing; one lock covers an apply from
+    the busy check to the armed record, the approval path's included, and is only ever tried, so a
+    confirmation and the timer never wait on it. A restore replaces a file whole, by rename. Until one
+    restore of the files has succeeded it puts back every config, whatever it holds, and first copies
+    aside (`rollback/kept-<token>-<config>`, 0600) a content that is neither the old one nor what the
+    apply left; a copy that cannot be saved is said and does not stop it. After that a try leaves a
+    config changed since, says so and ends the retries. The record goes only after a restore succeeded, or a copy that is gone; a failed one is
+    retried and cannot be confirmed; a copy that does not read is given up after five tries and holds
+    every apply until a person clears it; a confirmation that cannot be recorded stays armed; a record
+    that does not read is kept and said; `uci_apply` neither sets nor removes `bot_api`, `bot_api_ca`
+    or the `server` section.
+    (test: `features/apply-rollback.feature`, every scenario bound; mutants:
+    `scripts/mutate-rollback.py`, each caught by the test named beside it)
+
 Each invariant is restated as scenarios in `features/`: `exec-argument-grants.feature`,
 `ubus-call-grants.feature`, `audit-keeps-secrets-out.feature`, `wireguard-key-off-argv.feature`,
-`second-factor-throttle.feature`, `service-narrowing.feature`, `privilege-split.feature` and
-`owner-bot.feature`.
+`second-factor-throttle.feature`, `service-narrowing.feature`, `privilege-split.feature`,
+`owner-bot.feature` and `apply-rollback.feature`.
 Every scenario is bound to a named test, and `scripts/gate-scenarios-bound.sh` checks the binding
 both ways and runs the tests.
 
@@ -174,6 +195,7 @@ GOTOOLCHAIN=local go vet ./... && GOTOOLCHAIN=local go test ./... -count=1
 python3 scripts/mutate-held.py
 python3 scripts/mutate-split.py
 python3 scripts/mutate-ownbot.py
+python3 scripts/mutate-rollback.py
 ./scripts/test-real-uci.sh   # needs docker
 ```
 

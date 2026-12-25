@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.5.0-taipanbox.13 (binary version 0.5.0.13)
+
+Released 2026-12-25.
+
+**A change `uci_apply` makes is undone unless someone vouched for it, whatever goes wrong.**
+
+- The record of an apply is written atomically and synced before the first `uci commit` (`intent`,
+  then `armed`), and nothing is applied when it cannot be written. A cut at any step is rolled back at
+  the next start, staged changes included, before the config is read. The `pending.json` of 0.5.0.12 is
+  read as before.
+- One lock covers an apply from the check that none is pending to the armed record, shared with the
+  owner's approval: two applies, or an apply and an approval, cannot both pass.
+- A batch that fails while staging reverts every config it staged into. A read of the uncommitted
+  changes that fails now refuses the apply, and a reload that fails after the commit is said.
+- A restore replaces each config whole, by rename, keeping mode, owner and symlinks. The first one
+  puts every config back, also one rewritten, emptied or removed in the window; a content that is
+  neither the old one nor what the apply left is copied to `rollback/kept-<token>-<config>` first, and
+  the audit log, the owner's chat and `status` name it. Those copies hold secrets and are removed by
+  hand. A later try, after a failed reload say, leaves a file changed since and names it.
+- A rollback that fails keeps its record and saved copy, is tried again (5 s doubling to 5 min, across
+  restarts), cannot be confirmed away and is said in the owner's chat. A saved copy that does not read
+  is given up after five tries; [docs/tools.md](docs/tools.md) says how to clear that. The reload runs
+  even when `uci revert` fails.
+- A `pending.json` that does not read is kept under `pending.json.unreadable-*`, audited and said.
+  Saved copies no record names are removed at start.
+- `openwrt-mcp status` shows the pending rollbacks and where the router's bot sends.
+- The card and the answer in the router's chat say that an approved `uci_apply` is on a 300 s rollback
+  timer and when it ends (`confirm_by` in `action_status`), and every rollback is told there.
+
+**Also**
+
+- `bot_api` and `bot_api_ca` in `config server` send the router's bot to a Bot API of your own (https
+  only, always verified, no redirects followed); `uci_apply` can neither set nor remove them.
+- A tap on a long card of non-Latin text is read: the message bound is counted in characters, not bytes.
+- A command that leaves a child running no longer holds the call for as long as the child lives.
+- Built with Go 1.27.5.
+
 ## v0.5.0-taipanbox.12 (binary version 0.5.0.12)
 
 - The tool listing passes a tokenfuse gateway's poisoning scan with no High finding. The `uci_get`

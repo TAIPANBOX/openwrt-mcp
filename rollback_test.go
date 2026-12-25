@@ -41,6 +41,7 @@ func newRollbackRig(t *testing.T) *rollbackRig {
 	uci := `#!/bin/sh
 cmd=$1
 if [ -e "` + r.ctl + `/fail-$cmd" ]; then echo "uci: forced $cmd failure" >&2; exit 1; fi
+if [ "$cmd" = commit ] && [ -e "` + r.ctl + `/commit-writes" ]; then echo "changed by apply" > "` + r.cfgDir + `/$2"; fi
 if [ "$cmd" = changes ] && [ -e "` + r.ctl + `/dirty" ]; then echo "network.lan.ipaddr='9.9.9.9'"; fi
 exit 0
 `
@@ -134,14 +135,12 @@ var oneChange = uciApplyIn{
 	Timeout: 600,
 }
 
-// applyAndEdit runs uci_apply, then does what the real `uci commit` would: change the file.
+// applyAndEdit runs uci_apply with a `uci commit` that changes the file, as the real one does.
 func (r *rollbackRig) applyAndEdit(t *testing.T, s *Server) string {
 	t.Helper()
+	r.flag(t, "commit-writes")
 	out, _, err := s.uciApply(context.Background(), oneChange)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(r.configPath, []byte("changed by apply\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	i := strings.Index(out, `"token": "`)

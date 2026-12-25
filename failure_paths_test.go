@@ -259,17 +259,18 @@ func TestApplyReportsAnUnwritableSnapshotDirectory(t *testing.T) {
 
 func TestApplyReportsATarFailureAndLeavesNothingBehind(t *testing.T) {
 	r := newRollbackRig(t)
-	fakeCmd(t, "tar", `echo "tar: forced failure" >&2; exit 2`)
 	s := r.server(t)
+	// A config that cannot be read: a directory where the file was.
+	os.Remove(r.configPath)
+	if err := os.Mkdir(r.configPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	_, _, err := s.uciApply(context.Background(), oneChange)
 	if err == nil || !strings.Contains(err.Error(), "snapshot failed") {
 		t.Errorf("err = %v", err)
 	}
 	if left := r.snapshots(t); len(left) != 0 {
 		t.Errorf("left %v", left)
-	}
-	if got := r.read(t); got != "original\n" {
-		t.Errorf("config = %q", got)
 	}
 }
 
@@ -294,10 +295,10 @@ func TestRecoveryWithACorruptSnapshotKeepsTheConfigAndMovesOn(t *testing.T) {
 func TestAnUnconfirmedApplyRollsItselfBackWhenTheTimerFires(t *testing.T) {
 	r := newRollbackRig(t)
 	s := r.server(t)
+	r.flag(t, "commit-writes")
 	if _, _, err := s.uciApply(context.Background(), uciApplyIn{Changes: oneChange.Changes, Timeout: 1}); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(r.configPath, []byte("changed by apply\n"), 0o644)
 	deadline := time.Now().Add(10 * time.Second)
 	for r.readWhilePresent(t) != "original\n" {
 		if time.Now().After(deadline) {

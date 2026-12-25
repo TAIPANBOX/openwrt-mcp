@@ -201,6 +201,8 @@ if [ -n "$dir" ]; then
 	exit 0
 fi
 echo "$*" >> "` + r.log + `"
+# A test may hold the router's own staging (never the classifier's copy) to overlap two applies.
+while [ "$1" = set ] && [ -e "` + r.ctl + `/hold-set" ]; do sleep 0.05; done
 exit 0
 `
 	ubus := `#!/bin/sh
