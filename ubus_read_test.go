@@ -156,8 +156,72 @@ func TestUbusReadRefusesAnArgumentItsMethodDoesNotTake(t *testing.T) {
 		{"rc", "list", map[string]any{"skip_running_check": "true"}},
 		{"luci-rpc", "getDHCPLeases", map[string]any{"family": 4.5}},
 		{"luci-rpc", "getDHCPLeases", map[string]any{"family": "4"}},
+		{"luci-rpc", "getDHCPLeases", map[string]any{"family": 1 << 21}},
 	} {
 		refusedRead(t, c, "argument")
+	}
+}
+
+// rpcd asks whether a service runs by running its init script with "running", for every script there is
+// when none is named. The tool asks that of one named service, and of the rest only what the files say.
+func TestUbusReadNeverRunsEveryInitScript(t *testing.T) {
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{nil, `{"skip_running_check":true}`},
+		{map[string]any{"skip_running_check": false}, `{"skip_running_check":true}`},
+		{map[string]any{"name": "dnsmasq"}, `{"name":"dnsmasq"}`},
+		{map[string]any{"name": "dnsmasq", "skip_running_check": false}, `{"name":"dnsmasq","skip_running_check":false}`},
+	} {
+		argv := recordUbus(t, "{}")
+		s, _ := newToolRig(t, ubusReadAll)
+		out, isErr := callTool(t, s, "a", "ubus_read", ubusReadCall{"rc", "list", c.args}.input())
+		if ran := ubusRan(t, argv); isErr || len(ran) != 4 || ran[3] != c.want {
+			t.Errorf("rc.list %v ran ubus %q, want the arguments %s: %q", c.args, ran, c.want, out)
+		}
+	}
+}
+
+// The list is what the program holds, not what a test remembers: every entry is asked once, and the
+// number is stated, so an entry added without a look at this file goes red.
+func TestUbusReadListIsTheOneReviewed(t *testing.T) {
+	if len(ubusReads) != 19 {
+		t.Errorf("the list has %d reads and 19 were reviewed: does the new one change nothing, start nothing and answer no secret?", len(ubusReads))
+	}
+	for _, name := range ubusReadNames() {
+		object, method, _ := splitUbusScope(strings.ReplaceAll(name, "*", "lan"))
+		if _, ok := ubusReadArgs(object, method); !ok {
+			t.Errorf("%s is on the list and cannot be called", name)
+		}
+		if r := humanOnlyRefusal("ubus_call", []string{object + "." + method}); r != "" {
+			t.Errorf("%s is on the list and only the owner may call it: %s", name, r)
+		}
+	}
+}
+
+func TestUbusReadUnderAnApprovalSection(t *testing.T) {
+	const appr = "config approval 'appr'\n\toption client 'a'\n\toption approver 'owner'\n\n"
+	board := ubusReadCall{"system", "board", nil}
+
+	recordUbus(t, "{}")
+	s, _ := newToolRig(t, appr+ubusReadAll+"\toption approval 'appr'\n")
+	if out, isErr := callTool(t, s, "a", "ubus_read", board.input()); isErr || strings.Contains(out, "HELD") {
+		t.Errorf("a read of a client with an approval section was not answered: %q", out)
+	}
+
+	argv := recordUbus(t, "{}")
+	s, _ = newToolRig(t, appr+ubusReadAll+"\toption approval 'appr'\n\tlist mfa_tools '*'\n\toption mfa_factor 'pin'\n")
+	if out, isErr := callTool(t, s, "a", "ubus_read", board.input()); !isErr || ubusRan(t, argv) != nil {
+		t.Errorf("a policy that asks the second factor for everything let a read through without it: %q", out)
+	}
+
+	cfg := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(cfg, []byte(appr+ubusReadAll+"\toption approval 'appr'\n\toption hold '1'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(cfg); err == nil || !strings.Contains(err.Error(), "holds ubus_read") {
+		t.Errorf("a policy that holds a read for approval loaded: %v", err)
 	}
 }
 

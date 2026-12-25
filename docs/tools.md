@@ -123,13 +123,19 @@ as above, and `ubus_read` needs one of its own: a grant of `ubus_call` does not 
 | `dhcp.ipv6leases` | none |
 | `luci-rpc.getDHCPLeases` | `family` |
 | `luci-rpc.getHostHints`, `luci-rpc.getNetworkDevices` | none |
-| `rc.list` | `name`, `skip_running_check` |
+| `rc.list` | `name`, `skip_running_check`; with no `name` the check is always skipped |
 | `netryx.status`, `.devices`, `.rules`, `.alerts` | none |
 | `netryx.apps`, `netryx.usage` | `mac` |
 
+Whether a service runs is a question its own init script answers, as root, so `rc.list` asks it only of a
+service named; without a name the answer says what is enabled, from the files, and runs nothing.
+`luci-rpc.getHostHints` looks the names of the network's own addresses up in DNS. `netryx.apps` and
+`netryx.usage` tell what a device is used for: grant them only to an agent that may know it.
+
 A Wi-Fi scan is not on it, since it takes the radio off its channel; nor are `network.wireless` and
 `service.list`, whose answers hold keys and other packages' environments. Its answers hold names that devices
-on the network choose for themselves, so they are untrusted text to the agent, like a log.
+on the network choose for themselves, so they are untrusted text to the agent, like a log. A read is never held for the owner's approval; a policy
+whose `mfa_tools` covers it asks the second factor for it as for anything else.
 
 ## `uci_apply`: changes with an armed rollback
 

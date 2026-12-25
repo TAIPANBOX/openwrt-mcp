@@ -496,7 +496,7 @@ var toolSpecs = []toolSpec{
 			strings.Join(ubusReadNames(), ", ")+". Policy scope is the string \"<object>.<method>\", matched as a pair.",
 		ubusReadShape,
 		func(ctx context.Context, s *Server, client string, in ubusCallIn) (string, string, error) {
-			return ubusCall(ctx, in)
+			return ubusCall(ctx, ubusReadSent(in))
 		}),
 
 	toolOf("uci_apply",

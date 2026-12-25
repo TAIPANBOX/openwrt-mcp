@@ -183,7 +183,8 @@ Guarantees from earlier waves are not numbered here; they are stated in `docs/se
 15. **`ubus_read` can only look.** What it calls is a closed list in ubus_read.go, by object and method, each
    with its own typed arguments; a call off the list is refused before any grant is read, and a policy
    narrows the list and never widens it. A method joins it only when it changes nothing, starts nothing on
-   the air and answers no secret. It needs a grant of its own: a grant of `ubus_call` does not cover it, nor
+   the air and answers no secret. `rc.list` runs a service's own init script to say whether it runs, so it
+   does that for one named service and never for all. It needs a grant of its own: a grant of `ubus_call` does not cover it, nor
    the other way round.
    `@decided 2026-12-25`: looking gets a tool of its own, so a gateway can tell it from changing by name.
    (test: `features/ubus-read.feature`, every scenario bound; mutants: `scripts/mutate-read.py`)

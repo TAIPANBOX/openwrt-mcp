@@ -14,6 +14,7 @@ import os
 LIST = "TestUbusReadRefusesWhatIsNotOnItsList"
 ARGS = "TestUbusReadRefusesAnArgumentItsMethodDoesNotTake"
 READS = "TestUbusReadAnswersEveryReadOnItsList"
+INIT = "TestUbusReadNeverRunsEveryInitScript"
 GRANT = "TestUbusReadNeedsItsOwnGrant"
 
 # (what it breaks, file, the text, what it becomes, the test that must go red)
@@ -37,10 +38,16 @@ MUTANTS = [
     ("a name is as long as it likes", "ubus_read.go", " || len(s) > maxReadArg", "", ARGS),
     ("a number has a fraction", "ubus_read.go", "f == math.Trunc(f) && ", "math.Trunc(f) <= f+1 && ", ARGS),
     ("a switch is text", "ubus_read.go", "\t\t_, ok := v.(bool)\n\t\treturn ok", "\t\t_, ok := v.(bool)\n\t\treturn ok || v != nil", ARGS),
-    ("the arguments are dropped", "tools.go",
-     "\t\tubusReadShape,\n\t\tfunc(ctx context.Context, s *Server, client string, in ubusCallIn) (string, string, error) {\n",
-     "\t\tubusReadShape,\n\t\tfunc(ctx context.Context, s *Server, client string, in ubusCallIn) (string, string, error) {\n\t\t\tin.Args = nil\n",
-     READS),
+    ("the arguments are dropped", "tools.go", "ubusCall(ctx, ubusReadSent(in))",
+     "ubusCall(ctx, ubusReadSent(ubusCallIn{Object: in.Object, Method: in.Method}))", READS),
+    ("every init script is run", "tools.go", "ubusCall(ctx, ubusReadSent(in))", "ubusCall(ctx, in)", INIT),
+    ("a check asked for in so many words runs every init script", "ubus_read.go",
+     'in.Method == "list" && !named {', 'in.Method == "list" && !named && len(in.Args) == 0 {', INIT),
+    ("a number is as large as it likes", "ubus_read.go", " && math.Abs(f) <= 1<<20", "", ARGS),
+    ("a read can be held for approval", "approval.go", 'heldTools     = map[string]bool{"uci_apply": true,',
+     'heldTools     = map[string]bool{"uci_apply": true, "ubus_read": true,', "TestUbusReadUnderAnApprovalSection"),
+    ("the list grew unseen", "ubus_read.go", '"dhcp.ipv6leases":            nil,',
+     '"dhcp.ipv6leases": nil, "dhcp.ipv4leases": nil,', "TestUbusReadListIsTheOneReviewed"),
     ("no grant is asked for", "tools.go", 'ungated = map[string]bool{"ubus_list": true,',
      'ungated = map[string]bool{"ubus_list": true, "ubus_read": true,', GRANT),
     ("a grant reaches a neighbouring object", "config.go", ' && tool != "ubus_read" {', " {", GRANT),

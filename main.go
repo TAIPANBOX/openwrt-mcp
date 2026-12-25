@@ -108,7 +108,7 @@ func main() {
 	case "allow":
 		if len(args) != 5 {
 			die("usage: openwrt-mcp allow <client> <tool[,tool...]> <scope-glob[ scope-glob...]> <duration|never>\n" +
-				"  e.g. openwrt-mcp allow claude-code ubus_call 'network.* iwinfo.*' 30d")
+				"  e.g. openwrt-mcp allow claude-code ubus_read,logread '*' 30d")
 		}
 		must(appendPolicy(*configPath, args[1], args[2], args[3], args[4]))
 		fmt.Printf("granted %s -> %s on '%s' for %s\nrestart to apply: /etc/init.d/openwrt-mcp restart\n",

@@ -497,7 +497,8 @@ How far it reaches:
 - **`uci_get` is the redacted read path.** `ubus_call` returns what the ubus method returns, and some
   return config with the keys inside it: `network.wireless status` lists every interface's
   settings, `key` included, and rpcd's `ubus call uci get` returns any option's value. Keep those
-  objects away from an agent whose context should not hold the keys. `exec` reads
+  objects away from an agent whose context should not hold the keys, or grant `ubus_read`, which
+  reaches none of them. `exec` reads
   `/etc/config/wireless` as it is, and `wg_new_client` returns the new client's private key by
   design.
 - **The match is by name.** A secret under a name that gives no sign of it, such as a token pasted
@@ -641,6 +642,6 @@ is a root shell under the owner's grant and second factor.
 - **Rate-limit windows are process-scoped**, so a restart resets them, erring toward allowing what
   was already granted.
 - **`uci_get` redacts secret option values; `ubus_call` and `exec` return what they read**, and some
-  ubus methods (`network.wireless status`) return the Wi-Fi keys.
+  ubus methods (`network.wireless status`) return the Wi-Fi keys. `ubus_read` calls none of those.
 - **`make install-ipk` survives a firmware upgrade and `make install` does not:** only the packaged
   form ships the `keep.d` entry. The `.apk` from the feed ships it too.

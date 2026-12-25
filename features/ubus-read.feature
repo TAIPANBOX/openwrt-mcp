@@ -28,6 +28,27 @@ Feature: ubus_read looks at the router's state and can change nothing
     When it adds an argument the method does not take, one of another type, or text that is not a plain name
     Then the call is refused, and ubus never runs
 
+  # bound to: TestUbusReadNeverRunsEveryInitScript
+  Scenario: asking about services does not run every init script
+    Given a client whose policy grants ubus_read on every pair
+    When it lists the services and names none
+    Then the router answers from its files, and no init script runs
+    But for one named service it says whether that one is running
+
+  # bound to: TestUbusReadListIsTheOneReviewed
+  Scenario: the list is a reviewed one
+    Given the list of reads in the program
+    Then none of them is a call only the owner may make
+    And a read added to it is noticed by its number
+
+  # bound to: TestUbusReadUnderAnApprovalSection
+  Scenario: a read never waits for the owner, and still asks what its policy asks
+    Given a client whose changes wait for the owner's approval
+    When it reads through ubus_read
+    Then the read is answered at once
+    But a policy that asks the second factor for everything asks it for a read too
+    And a policy that would hold a read for approval does not load
+
   # bound to: TestUbusReadNeedsItsOwnGrant
   Scenario: the policy still decides
     Given a client whose policy grants ubus_call and not ubus_read

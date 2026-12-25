@@ -14,7 +14,7 @@
 <rect x="48" y="112" width="381" height="6" rx="3" fill="#3fb950"/>
 <text class="s" x="70" y="154" font-size="19" fill="#e6edf3" font-weight="600">1  Read</text>
 <text class="m" x="70" y="178" font-size="13" fill="#3fb950">once a policy grants it</text>
-<text class="m" x="70" y="212" font-size="13" fill="#9aa7b8">uci_get, ubus_call, logread</text>
+<text class="m" x="70" y="212" font-size="13" fill="#9aa7b8">uci_get, ubus_read, logread</text>
 <text class="m" x="70" y="234" font-size="13" fill="#9aa7b8">ubus_list needs no grant</text>
 <text class="m" x="70" y="256" font-size="13" fill="#9aa7b8">uci_get: secrets &lt;redacted&gt;</text>
 <text class="m" x="70" y="304" font-size="12" fill="#3fb950" font-weight="600">no step for the owner</text>

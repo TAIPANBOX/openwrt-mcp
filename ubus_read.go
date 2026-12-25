@@ -110,6 +110,16 @@ func ubusReadShape(in ubusCallIn) callShape {
 	return callShape{scopes: []string{in.Object + "." + in.Method}, input: in}
 }
 
+// ubusReadSent is the call as it is made. rpcd answers rc.list by running each init script with "running",
+// unless it is told not to: asked of one named service that is its status, asked of none it would run them
+// all as root, so then the check is always skipped and the answer comes from the files.
+func ubusReadSent(in ubusCallIn) ubusCallIn {
+	if _, named := in.Args["name"]; in.Object == "rc" && in.Method == "list" && !named {
+		in.Args = map[string]any{"skip_running_check": true}
+	}
+	return in
+}
+
 func ubusReadNames() []string { return orderedKeys(ubusReads) }
 
 func readArgsText(takes map[string]readArg) string {
