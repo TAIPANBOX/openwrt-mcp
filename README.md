@@ -18,7 +18,7 @@ on every configuration change.
 ![openwrt-mcp on the router: Hermes on loopback or a client through an SSH tunnel; the token, the standing policy, the hold for the owner, the unlock window and the audit log; then ubus, uci, exec, logread, apk_add and wg_new_client](docs/hero.svg)
 
 **Current release**, in the signed [hermes-openwrt](https://github.com/TAIPANBOX/hermes-openwrt)
-feed: `openwrt-mcp` 0.5.0.12-r1 (tag `v0.5.0-taipanbox.12`) for OpenWrt 25.12 on
+feed: `openwrt-mcp` 0.5.0.13-r1 (tag `v0.5.0-taipanbox.13`) for OpenWrt 25.12 on
 `aarch64_cortex-a53` and `aarch64_generic`, built with Go 1.27.4 from this fork's `main`. The part
 that listens runs as its own account with no capability, and the part that holds root does not
 listen ([privilege-split.md](docs/privilege-split.md)). With the router's own bot set up, the owner's

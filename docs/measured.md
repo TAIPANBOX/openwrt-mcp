@@ -149,6 +149,16 @@ The scenarios, by feature file:
 
 ## On routers with vanilla OpenWrt 25.12
 
+**2026-12-25, a GL.iNet Flint 2 (GL-MT6000) and a Beryl AX (GL-MT3000), OpenWrt 25.12.6, 0.5.0.13 from the
+signed hermes-openwrt feed**, upgraded from 0.5.0.12 and from 0.5.0.11, no reboot: `apk` changed this package
+alone, every file under `/etc/config` kept its checksum, the paired clients and policies stayed, and `/health`
+answered `openwrt-mcp 0.5.0.13 ok`. On the Flint 2 the agent's own token then read through `uci_get` and `ubus_call`.
+
+The same package in OpenWrt's 25.12.4 rootfs container (`aarch64_generic`) under procd, the container killed with
+SIGKILL after a `uci_apply` nobody had confirmed, then started again: 13 of 13 times `/etc/config/system` was back
+to its checksum from before the apply. One of them had the file rewritten by something else in between, one had it
+emptied, and ten were killed at different moments around the apply. A confirmed change survived the same kill.
+
 **2026-11-08, a GL.iNet Flint 2 (GL-MT6000), OpenWrt 25.12.5, 0.5.0.11 from the signed hermes-openwrt
 feed** with hermes-agent 0.21.5-r25 and luci-app-hermes 0.21.5-r8 in the owner profile, upgraded from
 0.5.0.10 with `apk upgrade hermes-agent luci-app-hermes openwrt-mcp`, no reboot, the router's own bot bound:
