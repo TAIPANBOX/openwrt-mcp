@@ -24,14 +24,19 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	// telegramHost is the one name the bot speaks to, and the name its certificate must carry.
+	// telegramHost is the name the bot speaks to, and the name its certificate must carry, unless
+	// the router's config names another Bot API (bot_api).
 	telegramHost = "api.telegram.org"
-	// telegramAddr is what the listener's pipe dials for every connection the helper makes to it.
+	// telegramAddr is what the listener's pipe dials then.
 	telegramAddr = telegramHost + ":443"
 
 	defaultRelaySocket = "/var/run/openwrt-mcp-relay/telegram.sock"
@@ -44,9 +49,74 @@ const (
 	telegramCallWait  = 20 * time.Second
 )
 
+// botAPI is the server the bot speaks to: api.telegram.org, or the one the config names.
+type botAPI struct {
+	Name      string // what its certificate must carry
+	Authority string // the host of every URL
+	Addr      string // host:port, which the listener's pipe dials
+	CA        []byte // PEM that replaces the system's roots, or nil
+}
+
+func defaultBotAPI() botAPI {
+	return botAPI{Name: telegramHost, Authority: telegramHost, Addr: telegramAddr}
+}
+
+var botAPINameShape = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+
+// parseBotAPI reads the bot_api option: an https address of a host and, at most, a port. Nothing
+// else is taken: no other scheme, no user, no path, no query.
+func parseBotAPI(v string) (botAPI, error) {
+	var none botAPI
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || (u.Path != "" && u.Path != "/") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(v, "#") {
+		return none, fmt.Errorf("bad 'bot_api' %q: want https://host or https://host:port, and nothing after it", v)
+	}
+	name, port := u.Hostname(), u.Port()
+	if port == "" {
+		if strings.HasSuffix(u.Host, ":") {
+			return none, fmt.Errorf("bad 'bot_api' %q: a colon with no port", v)
+		}
+		port = "443"
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return none, fmt.Errorf("bad 'bot_api' %q: the port is not 1 to 65535", v)
+	}
+	if net.ParseIP(name) == nil && !botAPINameShape.MatchString(name) {
+		return none, fmt.Errorf("bad 'bot_api' %q: not a host name or an address", v)
+	}
+	return botAPI{Name: name, Authority: u.Host, Addr: net.JoinHostPort(name, port)}, nil
+}
+
+// maxCAFile bounds bot_api_ca.
+const maxCAFile = 64 << 10
+
+// readBotCA reads the bot_api_ca file, which must hold at least one certificate.
+func readBotCA(name string) ([]byte, error) {
+	if !filepath.IsAbs(name) {
+		return nil, fmt.Errorf("bad 'bot_api_ca' %q: want an absolute path", name)
+	}
+	st, err := os.Stat(name)
+	if err != nil {
+		return nil, fmt.Errorf("bad 'bot_api_ca': %w", err)
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxCAFile {
+		return nil, fmt.Errorf("bad 'bot_api_ca' %q: want a file of at most %d bytes", name, maxCAFile)
+	}
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return nil, fmt.Errorf("bad 'bot_api_ca': %w", err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(b) {
+		return nil, fmt.Errorf("bad 'bot_api_ca' %q: it holds no PEM certificate", name)
+	}
+	return b, nil
+}
+
 // telegramClient calls the Bot API of one token over the listener's pipe.
 type telegramClient struct {
 	token string
+	api   botAPI
 	hc    *http.Client
 }
 
@@ -83,24 +153,28 @@ type pipeError struct{ text string }
 
 func (e *pipeError) Error() string { return e.text }
 
-// telegramTLS is the TLS the bot runs over the pipe: api.telegram.org's certificate checked against
-// roots (nil: the system's), TLS 1.2 at least.
-func telegramTLS(roots *x509.CertPool) *tls.Config {
-	return &tls.Config{ServerName: telegramHost, RootCAs: roots, MinVersion: tls.VersionTLS12}
+// telegramTLS is the TLS the bot runs over the pipe: host's certificate checked against roots
+// (nil: the system's), TLS 1.2 at least.
+func telegramTLS(host string, roots *x509.CertPool) *tls.Config {
+	return &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12}
 }
 
-func newTelegramClient(token string, d pipeDialer, roots *x509.CertPool) *telegramClient {
+func newTelegramClient(token string, d pipeDialer, api botAPI, roots *x509.CertPool) *telegramClient {
+	if api.CA != nil { // the named CA and no other
+		roots = x509.NewCertPool()
+		roots.AppendCertsFromPEM(api.CA)
+	}
 	tr := &http.Transport{
 		Proxy:                  nil, // never an environment's proxy: the pipe is the only way out
 		DialContext:            d.dial,
-		TLSClientConfig:        telegramTLS(roots),
+		TLSClientConfig:        telegramTLS(api.Name, roots),
 		TLSHandshakeTimeout:    15 * time.Second,
 		ResponseHeaderTimeout:  telegramPollWait + 15*time.Second,
 		MaxIdleConns:           2,
 		IdleConnTimeout:        90 * time.Second,
 		MaxResponseHeaderBytes: 16 << 10,
 	}
-	return &telegramClient{token: token, hc: &http.Client{Transport: tr}}
+	return &telegramClient{token: token, api: api, hc: &http.Client{Transport: tr}}
 }
 
 // telegramError is an answer of Telegram's that says no. code is its error_code (401 for a token
@@ -122,7 +196,7 @@ func (c *telegramClient) call(ctx context.Context, method string, params any, ou
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://"+telegramHost+"/bot"+c.token+"/"+method, bytes.NewReader(body))
+		"https://"+c.api.Authority+"/bot"+c.token+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("telegram %s: the request could not be made", method)
 	}
@@ -256,7 +330,8 @@ func checkUpdate(u tgUpdate) bool {
 		return false
 	}
 	checkMsg := func(m *tgMessage) bool {
-		return m.MessageID > 0 && chatTypes[m.Chat.Type] && m.Chat.ID != 0 && len(m.Text) <= maxTelegramText &&
+		// Telegram bounds a text in characters, not bytes: a card of 3000 Cyrillic letters is 6000 bytes.
+		return m.MessageID > 0 && chatTypes[m.Chat.Type] && m.Chat.ID != 0 && utf16Units(m.Text) <= maxTelegramText &&
 			(m.From == nil || m.From.ID != 0)
 	}
 	if m := u.Message; m != nil {

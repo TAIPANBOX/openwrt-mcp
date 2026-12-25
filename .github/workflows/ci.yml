@@ -7,6 +7,12 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# A new commit on a pull request cancels the run of the one before it. A run on main is never
+# cancelled and never queued behind another: each has a group of its own.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -54,6 +60,9 @@ jobs:
       # before it is read; the mutants break each and require the test named for it to go red.
       - run: ./scripts/gate-ownbot.sh && ./scripts/gate-ownbot-teeth.sh
       - run: python3 scripts/mutate-ownbot.py
+      # The rollback of uci_apply under a cut, a full disk, two applies at once and a restore that
+      # fails: each way of losing it is planted and the test named for it must go red.
+      - run: python3 scripts/mutate-rollback.py
 
       # The package is only useful if it builds for the router, so build it here
       # rather than finding out at install time on someone's only router.

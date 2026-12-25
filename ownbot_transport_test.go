@@ -254,7 +254,7 @@ func TestTheHelperRefusesAPipeThatIsNotTheListeners(t *testing.T) {
 		sent bool
 	}{{os.Getuid() + 1, false}, {os.Getuid(), true}} {
 		before := len(r.pipe.carried())
-		tc := newTelegramClient(testBotToken, pipeDialer{path: r.pipe.path, uid: c.uid, peer: peerUID}, r.ca.pool)
+		tc := newTelegramClient(testBotToken, pipeDialer{path: r.pipe.path, uid: c.uid, peer: peerUID}, defaultBotAPI(), r.ca.pool)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, err := tc.getMe(ctx)
 		cancel()
@@ -273,7 +273,7 @@ func TestTheHelperRefusesAPipeThatIsNotTheListeners(t *testing.T) {
 func TestTheClientsErrorsHoldNoToken(t *testing.T) {
 	r := newBotRig(t, "")
 	r.pipe.target.Store("127.0.0.1:1")
-	tc := newTelegramClient(testBotToken, pipeDialer{path: r.pipe.path, uid: os.Getuid(), peer: peerUID}, r.ca.pool)
+	tc := newTelegramClient(testBotToken, pipeDialer{path: r.pipe.path, uid: os.Getuid(), peer: peerUID}, defaultBotAPI(), r.ca.pool)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := tc.getMe(ctx)

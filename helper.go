@@ -6,7 +6,7 @@ package main
 //
 //	auth    who a bearer token is (and the folded audit line of a bad one)
 //	call    one tool of toolSpecs, by name, with that tool's own input type, under a bearer token
-//	config  the listen address, so the listener reads no file of the daemon's
+//	config  the listen address and the Bot API's, so the listener reads no file of the daemon's
 //	health  whether the last throttle write reached the disk
 //
 // A request is one frame: a four-byte big-endian length and that many bytes of one JSON object,
@@ -64,6 +64,7 @@ type helperResponse struct {
 	Text      string `json:"text,omitempty"`
 	IsError   bool   `json:"is_error,omitempty"`
 	Listen    string `json:"listen,omitempty"`
+	BotAPI    string `json:"bot_api,omitempty"` // config: host:port the listener's pipe dials
 	Persisted bool   `json:"persisted,omitempty"`
 }
 
@@ -215,7 +216,8 @@ func (h *helperServer) dispatch(ctx context.Context, req helperRequest) helperRe
 		text, isErr, _ := h.s.call(ctx, req.Token, req.Tool, req.Input)
 		return helperResponse{OK: true, Text: text, IsError: isErr}
 	case "config":
-		return helperResponse{OK: true, Listen: h.s.cfg().Listen}
+		c := h.s.cfg()
+		return helperResponse{OK: true, Listen: c.Listen, BotAPI: c.botAPI().Addr}
 	case "health":
 		p, _ := h.s.health()
 		return helperResponse{OK: true, Persisted: p}
@@ -391,6 +393,18 @@ func (h *helperClient) auth(token, remote string) (string, bool, error) {
 func (h *helperClient) call(ctx context.Context, token, tool string, input json.RawMessage) (string, bool, error) {
 	resp, err := h.do(ctx, helperRequest{Op: "call", Token: token, Tool: tool, Input: input})
 	return resp.Text, resp.IsError, err
+}
+
+// botAPIAddr is the address the listener's pipe dials, as the helper's config has it now.
+func (h *helperClient) botAPIAddr() (string, error) {
+	resp, err := h.quick(helperRequest{Op: "config"})
+	if err != nil {
+		return "", err
+	}
+	if _, _, err := net.SplitHostPort(resp.BotAPI); err != nil {
+		return "", fmt.Errorf("the helper named no Bot API address: %w", err)
+	}
+	return resp.BotAPI, nil
 }
 
 func (h *helperClient) health() (bool, error) {

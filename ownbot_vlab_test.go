@@ -93,7 +93,7 @@ func init() {
 	if _, err := os.Stat(filepath.Dir(defaultRelaySocket)); err == nil {
 		r := newTelegramRelay(0)
 		r.dial = func(ctx context.Context) (net.Conn, error) {
-			c, err := dialTelegram(ctx) // the listener's own dial: api.telegram.org:443
+			c, err := dialTelegram(ctx, telegramAddr) // the listener's own dial: api.telegram.org:443
 			if err != nil {
 				return nil, err
 			}

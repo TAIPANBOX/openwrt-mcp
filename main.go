@@ -63,7 +63,7 @@ func main() {
 		hc := &helperClient{path: *socketPath}
 		listen, err := hc.listen(30 * time.Second)
 		must(err)
-		startRelay(*relayPath)
+		startRelay(*relayPath, hc.botAPIAddr)
 		must(newFrontend(hc).Serve(listen))
 
 	case "helper":

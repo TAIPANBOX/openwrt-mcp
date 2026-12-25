@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- The record of a `uci_apply` is written atomically and synced before the first `uci commit`
+  (`intent`, then `armed`), and nothing is applied when it cannot be written. A cut at any step is
+  rolled back at the next start, staged changes included. The `pending.json` of 0.5.0.12 is read as
+  before.
+- One lock covers an apply from the check that none is pending to the armed record, shared with the
+  owner's approval: two applies, or an apply and an approval, cannot both pass.
+- A batch that fails while staging reverts every config it staged into. A read of the uncommitted
+  changes that fails now refuses the apply.
+- A rollback that fails keeps its record and snapshot, is tried again (5 s doubling to 5 min, across
+  restarts), cannot be confirmed away and is said in the owner's chat. A `pending.json` that does not
+  read is kept under `pending.json.unreadable-*`, audited and said.
+- The card and the answer in the router's chat say that an approved `uci_apply` is on a 300 s rollback
+  timer and when it ends (`confirm_by` in `action_status`), and every rollback is told there.
+- `bot_api` and `bot_api_ca` in `config server` send the router's bot to a Bot API of your own (https
+  only, always verified); `uci_apply` cannot set them.
+- A tap on a long card of non-Latin text is read: the message bound is counted in characters, not bytes.
+- Built with Go 1.27.5.
+
 ## v0.5.0-taipanbox.12 (binary version 0.5.0.12)
 
 - The tool listing passes a tokenfuse gateway's poisoning scan with no High finding. The `uci_get`

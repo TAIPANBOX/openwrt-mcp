@@ -343,6 +343,12 @@ func refuseCodeExec(ctx context.Context, changes []UCIChange) error {
 			}
 			types = st[c.Section]
 		}
+		// Where the bot's traffic goes, and with it the owner's card, PIN and code, is set by hand.
+		if c.Config == "openwrt-mcp" && !c.Delete && (c.Option == "bot_api" || c.Option == "bot_api_ca") {
+			return &refusedError{fmt.Sprintf("refused: %s says where the router's bot sends the owner's "+
+				"approvals, and openwrt-mcp never sets that; nothing was applied, the operator sets it by hand",
+				uciKey(c))}
+		}
 		if why := execRefusal(c, types); why != "" {
 			lines = append(lines, fmt.Sprintf("refused: %s makes the router run code as root; "+
 				"openwrt-mcp never applies that (%s)", uciKey(c), why))

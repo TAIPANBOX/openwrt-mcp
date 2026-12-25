@@ -100,7 +100,7 @@ MUTANTS = [
     ("the certificate is not checked", "telegram.go", "RootCAs: roots, MinVersion: tls.VersionTLS12}",
      "RootCAs: roots, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}",
      "TestAListenerThatAnswersInTelegramsPlaceIsRefused"),
-    ("the name checked is not api.telegram.org", "telegram.go", "return &tls.Config{ServerName: telegramHost,",
+    ("the name checked is not api.telegram.org", "telegram.go", "return &tls.Config{ServerName: host,",
      "return &tls.Config{ServerName: \"evil.example\",", "TestAListenerThatAnswersInTelegramsPlaceIsRefused"),
     ("the pipe serves any uid", "relay.go", "if err != nil || uid != r.allowUID {", "if err != nil {",
      "TestThePipeServesTheHelperOnly"),

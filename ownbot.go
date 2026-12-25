@@ -184,9 +184,9 @@ var botFailures = map[string]string{
 	"token_rejected":   "Telegram does not know the token",
 	"telegram_refused": "Telegram refused a call",
 	"telegram_error":   "Telegram answered with an error",
-	"tls":              "the connection to api.telegram.org failed its TLS check",
+	"tls":              "the connection to the Bot API failed its TLS check",
 	"pipe":             "the listener's pipe could not be reached, or is not the listener's",
-	"network":          "api.telegram.org could not be reached",
+	"network":          "the Bot API could not be reached",
 	"other":            "a failure this binary does not name",
 }
 
@@ -327,6 +327,7 @@ type ownerBot struct {
 	mu       sync.Mutex
 	tc       *telegramClient
 	token    string
+	api      string // the Bot API the client was made for
 	owner    int64
 	cards    map[string]*botCard // by record id
 	byMsg    map[int64]string    // message id -> record id
@@ -374,19 +375,21 @@ func (s *Server) startOwnerBot(ctx context.Context, opt ownerBotOptions) *ownerB
 // wait returns once both loops have ended, which they do once their ctx is done.
 func (b *ownerBot) wait() { b.loops.Wait() }
 
-// client is the Telegram client of the token on disk, made again when the token changes. A new
-// token starts from nothing: no cards, no prompt.
+// client is the Telegram client of the token on disk and the config's Bot API, made again when
+// either changes. It then starts from nothing: no cards, no prompt.
 func (b *ownerBot) client() (*telegramClient, bool) {
 	tok := b.f.token()
+	api := b.s.cfg().botAPI()
+	key := api.Authority + "\x00" + api.Addr + "\x00" + string(api.CA)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if tok == b.token {
+	if tok == b.token && key == b.api {
 		return b.tc, false
 	}
-	b.token, b.tc, b.prompt = tok, nil, nil
+	b.token, b.api, b.tc, b.prompt = tok, key, nil, nil
 	b.cards, b.byMsg, b.retry = map[string]*botCard{}, map[int64]string{}, map[string]botRetry{}
 	if tok != "" {
-		b.tc = newTelegramClient(tok, pipeDialer{path: b.opt.relay, uid: b.opt.relayUID, peer: b.opt.peer}, b.opt.roots)
+		b.tc = newTelegramClient(tok, pipeDialer{path: b.opt.relay, uid: b.opt.relayUID, peer: b.opt.peer}, api, b.opt.roots)
 	}
 	return b.tc, true
 }
@@ -820,7 +823,13 @@ func (b *ownerBot) factor(ctx context.Context, tc *telegramClient, m *tgMessage,
 	if err != nil {
 		b.say(ctx, tc, b.owner, "Not approved: "+truncate(err.Error(), 1500))
 	} else {
-		b.say(ctx, tc, b.owner, truncate(firstLine(out), 500))
+		said := truncate(firstLine(out), 500)
+		if v, ok := b.s.heldView(p.id); ok {
+			if t := timerLine(v); t != "" {
+				said += "\nApplied " + t
+			}
+		}
+		b.say(ctx, tc, b.owner, said)
 	}
 	b.sync(ctx, tc)
 }
@@ -975,8 +984,11 @@ func (b *ownerBot) sync(ctx context.Context, tc *telegramClient) {
 		delete(b.byMsg, c.msgID)
 		delete(b.cards, id)
 	}
+	if !offline {
+		b.tellNotices(ctx, tc, now)
+	}
 	for id := range b.retry {
-		if v := strings.TrimPrefix(id, "edit:"); !present[v] {
+		if v := strings.TrimPrefix(id, "edit:"); id != noticeRetry && !present[v] {
 			delete(b.retry, id)
 		}
 	}
@@ -986,6 +998,40 @@ func (b *ownerBot) sync(ctx context.Context, tc *telegramClient) {
 		} else if now >= b.prompt.until {
 			b.prompt.pin = "" // a PIN held for a code that never came is not kept past the prompt
 		}
+	}
+}
+
+// noticeRetry is the key of the wait after a notice Telegram did not take.
+const noticeRetry = "notice"
+
+// tellNotices sends what the daemon has to say on its own, a rollback above all. A notice leaves the
+// queue once Telegram has taken it. Callers hold b.mu.
+func (b *ownerBot) tellNotices(ctx context.Context, tc *telegramClient, now time.Duration) {
+	if r, waiting := b.retry[noticeRetry]; waiting && now < r.next {
+		return
+	}
+	for {
+		b.s.noticeMu.Lock()
+		if len(b.s.notices) == 0 {
+			b.s.noticeMu.Unlock()
+			return
+		}
+		text := b.s.notices[0]
+		b.s.noticeMu.Unlock()
+		cctx, cancel := context.WithTimeout(ctx, telegramCallWait)
+		_, err := tc.send(cctx, b.owner, text, nil)
+		cancel()
+		if err != nil {
+			b.noteLocked("", fmt.Errorf("a notice: %w", err))
+			b.later(noticeRetry, now)
+			return
+		}
+		delete(b.retry, noticeRetry)
+		b.s.noticeMu.Lock()
+		if len(b.s.notices) > 0 && b.s.notices[0] == text {
+			b.s.notices = b.s.notices[1:]
+		}
+		b.s.noticeMu.Unlock()
 	}
 }
 
@@ -1073,6 +1119,9 @@ func cardMessage(card string) (string, bool) {
 func outcomeLine(v actionView) string {
 	switch v.Status {
 	case statusApplied:
+		if t := timerLine(v); t != "" {
+			return "APPLIED " + t
+		}
 		return "APPLIED."
 	case statusFailed:
 		return "APPROVED, BUT IT FAILED: " + truncate(firstLine(v.Result), 300)
@@ -1084,6 +1133,18 @@ func outcomeLine(v actionView) string {
 		return "WITHDRAWN by " + v.Client + "."
 	}
 	return strings.ToUpper(v.Status) + "."
+}
+
+// timerLine says, for an applied uci_apply, that the change is on a rollback timer and when it ends;
+// "" for anything else.
+func timerLine(v actionView) string {
+	t, err := time.Parse(time.RFC3339, v.ConfirmBy)
+	if err != nil {
+		return ""
+	}
+	return "on a rollback timer: it is undone at " + t.UTC().Format("15:04:05") + " UTC unless it is confirmed " +
+		"before then. The agent confirms it (uci_confirm) once it has checked the router; if its turn has ended, " +
+		"ask it to."
 }
 
 // ---------------------------------------------------------------- the factor in a message
