@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0-taipanbox.14 (binary version 0.5.0.14)
 
 **An agent can look at the router through a tool that can do nothing else.**
 
