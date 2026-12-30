@@ -55,7 +55,7 @@ no way for a client to widen its own grants.
 
 ```sh
 TOK=$(ssh root@192.168.1.1 'openwrt-mcp pair claude-code')     # the token, printed once
-ssh root@192.168.1.1 "openwrt-mcp allow claude-code ubus_list,ubus_call,logread 'network.* network.*.* iwinfo.* system.*' 30d"
+ssh root@192.168.1.1 "openwrt-mcp allow claude-code ubus_list,ubus_read,logread '*' 30d"
 ssh root@192.168.1.1 'openwrt-mcp policies'                     # what is granted
 ssh root@192.168.1.1 'openwrt-mcp unpair claude-code'           # every token of that client, at once
 ```
@@ -65,12 +65,12 @@ A policy lives in `/etc/config/openwrt-mcp`:
 ```
 config policy
 	option client       'claude-code'
-	list   tools        'ubus_call'
+	list   tools        'ubus_list'
+	list   tools        'ubus_read'
 	list   tools        'logread'
-	list   scopes       'network.*'
-	list   scopes       'iwinfo.*'
+	list   scopes       '*'
 	option max_per_min  '60'
-	option expires      '2026-12-31'
+	option expires      '2027-12-31'
 	option enabled      '1'
 ```
 

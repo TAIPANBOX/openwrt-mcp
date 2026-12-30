@@ -18,7 +18,7 @@ on every configuration change.
 ![openwrt-mcp on the router: Hermes on loopback or a client through an SSH tunnel; the token, the standing policy, the hold for the owner, the unlock window and the audit log; then ubus, uci, exec, logread, apk_add and wg_new_client](docs/hero.svg)
 
 **Current release**, in the signed [hermes-openwrt](https://github.com/TAIPANBOX/hermes-openwrt)
-feed: `openwrt-mcp` 0.5.0.13-r1 (tag `v0.5.0-taipanbox.13`) for OpenWrt 25.12 on
+feed: `openwrt-mcp` 0.5.0.14-r1 (tag `v0.5.0-taipanbox.14`) for OpenWrt 25.12 on
 `aarch64_cortex-a53` and `aarch64_generic`, built with Go 1.27.4 from this fork's `main`. The part
 that listens runs as its own account with no capability, and the part that holds root does not
 listen ([privilege-split.md](docs/privilege-split.md)). With the router's own bot set up, the owner's
@@ -81,10 +81,12 @@ SHA-256 digest.
 
 ```sh
 TOK=$(ssh root@192.168.1.1 'openwrt-mcp pair claude-code')
-ssh root@192.168.1.1 "openwrt-mcp allow claude-code ubus_list,ubus_call,uci_get,logread 'network.* network.*.* iwinfo.* system.*' 30d"
+ssh root@192.168.1.1 "openwrt-mcp allow claude-code ubus_list,ubus_read,logread '*' 30d"
+ssh root@192.168.1.1 '/etc/init.d/openwrt-mcp restart'     # a grant applies from the next start
 ```
 
-Start narrow: a refusal names the scope it lacked and prints the `allow` line that would widen it.
+None of these three tools can change anything. To widen the grant, read a refusal: it names the scope it
+lacked and prints the `allow` line for it.
 
 **3. Connect.** The daemon listens on `127.0.0.1:8730` only, so a client elsewhere comes through
 SSH:
